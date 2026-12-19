@@ -46,7 +46,7 @@ if(WIN32)
 endif()
 if(APPLE)
     target_sources(VirtualSurroundHost PRIVATE Source/MicrophonePermission.mm Source/SystemVolume_mac.cpp
-                                            Source/TrayMenu_mac.mm)
+                                            Source/TrayMenu_mac.mm Source/NativeClip_mac.mm)
     target_link_libraries(VirtualSurroundHost PRIVATE "-framework AVFoundation" "-framework CoreAudio")
 endif()
 

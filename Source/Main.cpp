@@ -13,6 +13,7 @@
 #include "SystemVolume.h"
 #include "TrayMenu.h"
 #include "SaveStates.h"
+#include "NativeClip.h"
 
 #include <array>
 #include <atomic>
@@ -874,6 +875,125 @@ struct SidebarContent : public Component
 
 //==============================================================================
 // Runs the plugin on the audio thread.
+//==============================================================================
+// The plugin area: shows its content in a native child view (Mac) or child window (Windows) of
+// its own. JUCE cuts components off at their parent's edges, but a plugin editor is a native view
+// that sits right in the main window: scrolled, it lay over the sidebar and the scrollbars. A
+// native child cuts off the native views inside it at its edges.
+#if JUCE_MAC
+using ClippedHostBase = NSViewComponent;
+#elif JUCE_WINDOWS
+using ClippedHostBase = HWNDComponent;
+#else
+using ClippedHostBase = Component;
+#endif
+
+class ClippedHost : public ClippedHostBase
+{
+public:
+    ClippedHost()
+    {
+        content.setOpaque (true);
+       #if JUCE_MAC
+        container = nativeclip::createClippingView();
+        setView (container);
+       #elif ! JUCE_WINDOWS
+        addAndMakeVisible (content);
+       #endif
+    }
+
+    ~ClippedHost() override
+    {
+       #if JUCE_MAC || JUCE_WINDOWS
+        content.removeFromDesktop();
+       #endif
+       #if JUCE_MAC
+        setView (nullptr);
+        nativeclip::release (container);
+       #endif
+    }
+
+    // What is shown in the area (its children; it always fills the area).
+    Component& getContent() { return content; }
+    // Mouse wheel turns in the area outside the plugin (e.g. to scroll it).
+    std::function<void (const MouseEvent&, const MouseWheelDetails&)> onWheel;
+
+    void resized() override
+    {
+       #if ! JUCE_WINDOWS // Windows: the child window follows by itself (HWNDComponent)
+        if (content.isOnDesktop() || content.getParentComponent() == this)
+            content.setBounds (getLocalBounds());
+       #endif
+    }
+
+    void parentHierarchyChanged() override { attachLater(); }
+    void visibilityChanged() override      { attachLater(); }
+
+private:
+    struct Content : public Component
+    {
+        ClippedHost& owner;
+        explicit Content (ClippedHost& o) : owner (o) {}
+        void paint (Graphics& g) override { g.fillAll (ui::window); }
+        void mouseWheelMove (const MouseEvent& e, const MouseWheelDetails& w) override
+        {
+            if (owner.onWheel)
+                owner.onWheel (e, w);
+        }
+    };
+
+    // The native child is made once the area is in the main window (not before: it would be a
+    // window of its own for a moment).
+    void attachLater()
+    {
+       #if JUCE_MAC || JUCE_WINDOWS
+        if (content.isOnDesktop())
+            return;
+        MessageManager::callAsync ([safe = Component::SafePointer<ClippedHost> (this)]
+        {
+            if (safe != nullptr)
+                safe->attach();
+        });
+       #endif
+    }
+
+    void attach()
+    {
+       #if JUCE_MAC || JUCE_WINDOWS
+        if (content.isOnDesktop() || getPeer() == nullptr)
+            return;
+       #if JUCE_MAC
+        if (! nativeclip::isInWindow (container))
+            return;
+        content.addToDesktop (0, container);
+        content.setBounds (getLocalBounds());
+       #else
+        content.addToDesktop (0);
+        if (auto* peer = content.getPeer())
+            setHWND (peer->getNativeHandle());
+        updateHWNDBounds();
+       #endif
+        content.setVisible (true);
+       #endif
+    }
+
+    Content content { *this }; // destroyed before the base class lets go of its native view
+   #if JUCE_MAC
+    void* container = nullptr;
+   #endif
+};
+
+// Tells when its visible area changes (scrolled or resized).
+struct PluginViewport : public Viewport
+{
+    std::function<void()> onVisibleAreaChanged;
+    void visibleAreaChanged (const Rectangle<int>&) override
+    {
+        if (onVisibleAreaChanged)
+            onVisibleAreaChanged();
+    }
+};
+
 class HostEngine : public AudioIODeviceCallback
 {
 public:
@@ -1427,9 +1547,18 @@ public:
         }
 
         // Plugin area: scrolls when the window is smaller than the plugin, centres it otherwise.
+        // The viewport only scrolls an empty stand-in of the plugin's size and draws the
+        // scrollbars; the plugin itself is shown in pluginClip, over the viewport's visible area.
         addAndMakeVisible (viewport);
         viewport.setScrollBarsShown (true, true, true, true);
-        viewport.setViewedComponent (&pluginHolder, false);
+        viewport.setViewedComponent (&scrollSpace, false);
+        viewport.onVisibleAreaChanged = [this] { placePluginClip(); };
+        addAndMakeVisible (pluginClip);
+        pluginClip.getContent().addAndMakeVisible (pluginHolder);
+        pluginClip.onWheel = [this] (const MouseEvent& e, const MouseWheelDetails& w)
+        {
+            viewport.mouseWheelMove (e.getEventRelativeTo (&viewport), w);
+        };
 
         // Sidebar (System Settings style), scrollable on small screens.
         addAndMakeVisible (sidebarViewport);
@@ -2244,9 +2373,19 @@ public:
     {
         const int w = jmax (viewport.getMaximumVisibleWidth(), editor != nullptr ? editor->getWidth() : 0);
         const int h = jmax (viewport.getMaximumVisibleHeight(), editor != nullptr ? editor->getHeight() : 0);
+        scrollSpace.setSize (w, h);
         pluginHolder.setSize (w, h);
         if (editor != nullptr)
             editor->setTopLeftPosition ((w - editor->getWidth()) / 2, (h - editor->getHeight()) / 2);
+        placePluginClip();
+    }
+
+    // The plugin is shown over the viewport's visible area (without its scrollbars), moved by the
+    // scroll position.
+    void placePluginClip()
+    {
+        pluginClip.setBounds (viewport.getX(), viewport.getY(), viewport.getViewWidth(), viewport.getViewHeight());
+        pluginHolder.setTopLeftPosition (-viewport.getViewPositionX(), -viewport.getViewPositionY());
     }
 
     void resized() override
@@ -4398,7 +4537,7 @@ private:
     TextButton autoEqSearchButton { "Edit..." };
     SidebarContent sidebar;
     Viewport sidebarViewport;
-    Component pluginHolder;
+    Component pluginHolder, scrollSpace;
     ComboBox zoomBox;
     Point<int> editorBaseSize;
     ToggleButton indicatorButton;
@@ -4420,7 +4559,8 @@ private:
     std::array<Label, 3> axisLabels;
     std::array<ComboBox, 3> axisBoxes;
     std::array<ToggleButton, 3> invertButtons;
-    Viewport viewport;
+    PluginViewport viewport;
+    ClippedHost pluginClip; // after pluginHolder: deleted first, so the holder is never left inside
     TooltipWindow tooltips { this };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
