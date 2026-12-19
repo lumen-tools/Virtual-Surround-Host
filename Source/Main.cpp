@@ -4804,9 +4804,17 @@ public:
                 Timer::callAfterDelay (20, [open, exit, waited] { showMacMenuWhenReleased (open, exit, waited + 1); });
                 return;
             }
-            const int result = traymenu::show (nullptr, { L"Open", L"Exit" });
-            if (result == 1 && open) MessageManager::callAsync (open);
-            if (result == 2 && exit) MessageManager::callAsync (exit);
+            // Shown from a message of its own, never from inside the timer callback above: the menu
+            // runs its own event loop until it is closed, and in it the still-running one-shot
+            // timer of Timer::callAfterDelay fired again and deleted itself - then it was deleted a
+            // second time when the menu closed. That corrupted memory and crashed VSH later, at
+            // some random place (opening the window, Audio settings, the next menu ...).
+            MessageManager::callAsync ([open, exit]
+            {
+                const int result = traymenu::show (nullptr, { L"Open", L"Exit" });
+                if (result == 1 && open) MessageManager::callAsync (open);
+                if (result == 2 && exit) MessageManager::callAsync (exit);
+            });
         }
        #endif
 
