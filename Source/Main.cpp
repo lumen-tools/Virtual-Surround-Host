@@ -1895,7 +1895,8 @@ public:
         const auto file = stateList[(size_t) index].file;
         stateBox.setText ({}, dontSendNotification);
         updateStateDisplay(); // shows the current one until the other one is loaded
-        if (file != currentStateFile || hasUnsavedChanges())
+        // After a safe start, choosing the same save state loads it normally (device and plugin).
+        if (file != currentStateFile || hasUnsavedChanges() || safeMode)
             loadState (file);
     }
 
@@ -3478,7 +3479,7 @@ private:
         if (plugin == nullptr && safeMode)
         {
             c = amber; status = "Safe start - the last start did not complete";
-            detail = "The saved audio device and plugin were not opened. Choose them again - your settings are kept.";
+            detail = "The saved audio device and plugin were not opened. Choose the save state again to load them - your settings are kept.";
         }
         else if (recovering && restartAttempts >= 2 && now - lastCallbackTime > 4000)
         {
@@ -4576,6 +4577,8 @@ public:
 
         void hideToTray()
         {
+            if (tray == nullptr && retiredTray != nullptr)
+                tray = std::move (retiredTray); // the icon of the last time is still there: use it again
             if (tray == nullptr)
             {
                 tray = std::make_unique<TrayIcon>();
@@ -4603,8 +4606,10 @@ public:
             toFront (true);
            #if JUCE_WINDOWS
             traymenu::bringToFront (getWindowHandle());
-           #endif
             tray.reset();
+           #else
+            removeTrayLater();
+           #endif
         }
 
         void requestQuit (std::function<void()> quit)
@@ -4720,7 +4725,38 @@ public:
             MessageManager::callAsync ([safe] { if (safe != nullptr) fitWindowToScreen (*safe); });
         }
 
-        std::unique_ptr<TrayIcon> tray;
+        // Mac: the menu bar button is still tracking the click when "Open" runs (JUCE's messages
+        // run during that tracking, too). Deleting the icon right then freed the button while
+        // macOS still used it - a crash, at once or a little later (memory corruption). So the
+        // icon is deleted only once the mouse button is up and the click is over.
+        void removeTrayLater()
+        {
+            if (tray == nullptr)
+                return;
+            retiredTray = std::move (tray);
+            deleteRetiredTray (Component::SafePointer<MainWindow> (this), ++retireCount, 0, false);
+        }
+
+        // Deletes the retired icon once the mouse button has been up for a moment (two checks).
+        static void deleteRetiredTray (Component::SafePointer<MainWindow> safe, int generation, int waited, bool wasUp)
+        {
+            Timer::callAfterDelay (250, [safe, generation, waited, wasUp]
+            {
+                if (safe == nullptr || safe->retireCount != generation || safe->retiredTray == nullptr)
+                    return; // gone, used again (hideToTray) or retired once more
+               #if JUCE_MAC
+                const bool up = ! traymenu::mouseButtonDown();
+               #else
+                const bool up = true;
+               #endif
+                if (! (up && wasUp) && waited < 120) // at most about 30 seconds
+                    return deleteRetiredTray (safe, generation, waited + 1, up);
+                safe->retiredTray.reset();
+            });
+        }
+
+        std::unique_ptr<TrayIcon> tray, retiredTray;
+        int retireCount = 0;
         bool fitted = false;
 
         MainComponent* createContent (std::unique_ptr<PropertySet> state, const File& stateFile, bool appStart)
