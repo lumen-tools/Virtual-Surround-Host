@@ -25,6 +25,9 @@ FetchContent_MakeAvailable(JUCE)
 execute_process(COMMAND ${CMAKE_COMMAND} -DJUCE_SOURCE=${juce_SOURCE_DIR}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/PatchJuceVst3ShellIndex.cmake
                 COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND ${CMAKE_COMMAND} -DJUCE_SOURCE=${juce_SOURCE_DIR}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/PatchJuceStatusItem.cmake
+                COMMAND_ERROR_IS_FATAL ANY)
 
 juce_add_gui_app(VirtualSurroundHost
     PRODUCT_NAME "Virtual Surround Host"
@@ -87,6 +90,16 @@ juce_add_binary_data(VirtualSurroundHostData SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
     "${CMAKE_CURRENT_SOURCE_DIR}/icon.png"
     "${VSH_NOTICES}")
+
+# Diagnose build (Mac): AddressSanitizer stops the app at the very first wrong memory access
+# and writes a report naming the code that did it (see Source/AsanOptions.cpp).
+option(VSH_ASAN "Build with AddressSanitizer (diagnose build)" OFF)
+if(VSH_ASAN)
+    target_sources(VirtualSurroundHost PRIVATE Source/AsanOptions.cpp)
+    target_compile_definitions(VirtualSurroundHost PRIVATE VSH_ASAN=1)
+    target_compile_options(VirtualSurroundHost PRIVATE -fsanitize=address -fno-omit-frame-pointer -g)
+    target_link_options(VirtualSurroundHost PRIVATE -fsanitize=address)
+endif()
 
 target_link_libraries(VirtualSurroundHost
     PRIVATE

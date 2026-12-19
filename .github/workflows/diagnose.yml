@@ -1,0 +1,46 @@
+name: Diagnose build (Mac, AddressSanitizer)
+
+# A special Mac build for finding memory errors: AddressSanitizer stops the app at the first
+# wrong memory access and writes a report to the desktop that names the code responsible.
+# Started by hand; the result is a separate draft release "Diagnose build (Mac)", never part of
+# a normal release.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mac-asan:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build with AddressSanitizer (Apple Silicon)
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_OSX_ARCHITECTURES=arm64 -DVSH_ASAN=ON
+          cmake --build build --config RelWithDebInfo --parallel 4
+          APP="build/VirtualSurroundHost_artefacts/RelWithDebInfo/Virtual Surround Host.app"
+          BIN="$APP/Contents/MacOS/Virtual Surround Host"
+          otool -L "$BIN" | grep -i asan
+          # The sanitizer runtime goes into the app, so it runs without Xcode.
+          RT="$(xcrun clang -print-resource-dir)/lib/darwin/libclang_rt.asan_osx_dynamic.dylib"
+          mkdir -p "$APP/Contents/Frameworks"
+          cp "$RT" "$APP/Contents/Frameworks/"
+          install_name_tool -add_rpath @executable_path/../Frameworks "$BIN"
+          codesign --force --deep --sign - --identifier io.github.lumen-tools.virtual-surround-host "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          mkdir -p out
+          ditto -c -k --keepParent "$APP" "out/VirtualSurroundHost-macOS-Diagnose.zip"
+
+      - name: Put it into the draft "Diagnose build (Mac)"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          REPO="${GITHUB_REPOSITORY}"
+          TITLE="Diagnose build (Mac)"
+          OLD=$(gh api "repos/${REPO}/releases?per_page=100" --jq ".[] | select(.draft and .name == \"$TITLE\") | .id" | head -n 1)
+          [ -n "$OLD" ] && gh api -X DELETE "repos/${REPO}/releases/$OLD"
+          NOTES="Only for finding a crash - not for normal use. Unzip, replace Virtual Surround Host in Applications and use it as usual (it runs a bit slower). If it stops, a file VSH-Fehlerbericht... is on the desktop: send it. Built from ${GITHUB_SHA}."
+          gh release create "diagnose-${GITHUB_RUN_NUMBER}" out/VirtualSurroundHost-macOS-Diagnose.zip --draft --prerelease \
+            --target "${GITHUB_SHA}" --repo "$REPO" --title "$TITLE" --notes "$NOTES"
