@@ -1429,13 +1429,19 @@ public:
         trayButton.getProperties().set ("switch", true);
         trayButton.setToggleState (cache.getBoolValue ("minimizeToTray", false), dontSendNotification);
        #if JUCE_MAC
-        trayButton.setTooltip ("On: the window's close button hides the app in the menu bar (it keeps running). "
-                               "Use \"Exit\" to quit.");
+        trayButton.setTooltip ("On: Virtual Surround Host has an icon in the menu bar, and the window's close button "
+                               "hides the app there (it keeps running, without a Dock icon). Use \"Exit\" to quit.");
        #else
         trayButton.setTooltip ("On: the window's close button hides the app in the system tray (it keeps running). "
                                "Use \"Exit\" to quit.");
        #endif
-        trayButton.onClick = [this] { cache.setValue ("minimizeToTray", trayButton.getToggleState()); cache.saveIfNeeded(); };
+        trayButton.onClick = [this]
+        {
+            cache.setValue ("minimizeToTray", trayButton.getToggleState());
+            cache.saveIfNeeded();
+            if (onTraySettingChanged != nullptr)
+                onTraySettingChanged();
+        };
        #if JUCE_WINDOWS || JUCE_MAC
         sidebar.addAndMakeVisible (autostartButton);
         autostartButton.getProperties().set ("switch", true);
@@ -1672,6 +1678,8 @@ public:
 
     // Set by the window: replaces this component by one with these settings (see the constructor).
     std::function<void (std::unique_ptr<PropertySet>, const File&)> onLoadState;
+    // Set by the window: "Minimize to menu bar / tray" was switched.
+    std::function<void()> onTraySettingChanged;
 
     // Opens the last audio device (e.g. ASIO / FlexASIO or CoreAudio / aggregate device).
     void initialiseAudio (bool inputAllowed)
@@ -4710,6 +4718,7 @@ public:
                 hideToTray();
             else
                 showAndFit();
+            updateTrayIcon();
         }
 
         // With "Minimize to tray" on, the close button hides the window; "Exit" quits.
@@ -4723,26 +4732,19 @@ public:
 
         void hideToTray()
         {
-            if (tray == nullptr && retiredTray != nullptr)
-                tray = std::move (retiredTray); // the icon of the last time is still there: use it again
-            if (tray == nullptr)
-            {
-                tray = std::make_unique<TrayIcon>();
-                tray->onOpen = [this] { showFromTray(); };
-                tray->onExit = [this]
-                {
-                    // Only a question about unsaved changes needs the window; otherwise quit at once.
-                    auto* content = dynamic_cast<MainComponent*> (getContentComponent());
-                    if (content != nullptr && content->hasUnsavedChanges())
-                        showFromTray();
-                    JUCEApplication::getInstance()->systemRequestedQuit();
-                };
-            }
+            createTrayIcon();
             setVisible (false);
+           #if JUCE_MAC
+            // Like other menu bar tools: while the window is closed, VSH is only in the menu bar.
+            traymenu::setDockIconVisible (false);
+           #endif
         }
 
         void showFromTray()
         {
+           #if JUCE_MAC
+            traymenu::setDockIconVisible (true); // back in the Dock first, so it can come to the front
+           #endif
             // First to the front, then remove the icon: right after a click on the icon the app may
             // take the foreground; once the icon is gone, Windows may no longer allow it.
             if (! isVisible())
@@ -4753,8 +4755,23 @@ public:
            #if JUCE_WINDOWS
             traymenu::bringToFront (getWindowHandle());
             tray.reset();
+           #elif JUCE_MAC
+            updateTrayIcon(); // stays while "Minimize to menu bar" is on
            #else
             removeTrayLater();
+           #endif
+        }
+
+        // Mac: the menu bar icon is there all the time while "Minimize to menu bar" is on (as
+        // usual for menu bar tools), not only while the window is closed. Windows: the tray icon
+        // only while the window is hidden, as usual there.
+        void updateTrayIcon()
+        {
+           #if JUCE_MAC
+            if (cache.getBoolValue ("minimizeToTray", false) || ! isVisible())
+                createTrayIcon();
+            else
+                removeTrayLater();
            #endif
         }
 
@@ -4883,6 +4900,24 @@ public:
         // run during that tracking, too). Deleting the icon right then freed the button while
         // macOS still used it - a crash, at once or a little later (memory corruption). So the
         // icon is deleted only once the mouse button is up and the click is over.
+        void createTrayIcon()
+        {
+            if (tray == nullptr && retiredTray != nullptr)
+                tray = std::move (retiredTray); // the icon of the last time is still there: use it again
+            if (tray != nullptr)
+                return;
+            tray = std::make_unique<TrayIcon>();
+            tray->onOpen = [this] { showFromTray(); };
+            tray->onExit = [this]
+            {
+                // Only a question about unsaved changes needs the window; otherwise quit at once.
+                auto* content = dynamic_cast<MainComponent*> (getContentComponent());
+                if (content != nullptr && content->hasUnsavedChanges())
+                    showFromTray();
+                JUCEApplication::getInstance()->systemRequestedQuit();
+            };
+        }
+
         void removeTrayLater()
         {
             if (tray == nullptr)
@@ -4916,6 +4951,7 @@ public:
         MainComponent* createContent (std::unique_ptr<PropertySet> state, const File& stateFile, bool appStart)
         {
             auto* content = new MainComponent (cache, std::move (state), stateFile, appStart);
+            content->onTraySettingChanged = [this] { updateTrayIcon(); };
             content->onLoadState = [this] (std::unique_ptr<PropertySet> s, const File& f)
             {
                 // Replace the content after the current call has returned: the old one (audio device,

@@ -54,6 +54,13 @@ int show (void*, const std::vector<std::wstring>& items)
     }
 }
 
+void setDockIconVisible (bool visible)
+{
+    const auto policy = visible ? NSApplicationActivationPolicyRegular : NSApplicationActivationPolicyAccessory;
+    if (NSApp.activationPolicy != policy)
+        [NSApp setActivationPolicy:policy];
+}
+
 bool mouseButtonDown()
 {
     return [NSEvent pressedMouseButtons] != 0;

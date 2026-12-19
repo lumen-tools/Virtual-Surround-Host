@@ -29,6 +29,9 @@ void wakeEventLoop();
 
 // True while a mouse button is held down.
 bool mouseButtonDown();
+
+// Shows or hides the app's Dock icon (hidden: the app lives only in the menu bar).
+void setDockIconVisible (bool visible);
 #endif
 
 #if defined (_WIN32)
