@@ -25,6 +25,9 @@ using namespace juce;
 #if JUCE_MAC
 void requestMicrophoneAccess (std::function<void (bool)> callback); // MicrophonePermission.mm
 #endif
+#if VSH_ASAN
+void setAsanReportFolder (const std::string& folder); // AsanOptions.cpp (diagnose build only)
+#endif
 
 namespace
 {
@@ -4635,6 +4638,9 @@ public:
             quit();
             return;
         }
+       #if VSH_ASAN
+        setAsanReportFolder (File::getSpecialLocation (File::userDesktopDirectory).getFullPathName().toStdString());
+       #endif
         LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
         states::migrateFromHeadTrackingHost(); // files of version 2.x (Head Tracking Host) -> new names
         cache = states::openCache();
