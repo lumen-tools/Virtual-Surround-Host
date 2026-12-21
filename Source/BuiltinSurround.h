@@ -446,10 +446,13 @@ inline SurroundEditor::SurroundEditor (Surround& p) : AudioProcessorEditor (p), 
     addAndMakeVisible (importButton);
     importButton.onClick = [this]
     {
+        // A plain local first: MSVC does not take "this" inside the inner lambda's capture.
+        SurroundEditor* self = this;
+        Component::SafePointer<SurroundEditor> safeEditor (self);
         chooser = std::make_unique<FileChooser> ("Import HeSuVi presets", File(), "*.wav");
         chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles
                                   | FileBrowserComponent::canSelectMultipleItems,
-                              [safe = Component::SafePointer<SurroundEditor> (this)] (const FileChooser& fc)
+                              [safe = safeEditor] (const FileChooser& fc)
                               {
                                   if (safe == nullptr || fc.getResults().isEmpty())
                                       return;
