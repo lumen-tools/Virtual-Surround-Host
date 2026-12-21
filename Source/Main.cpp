@@ -14,6 +14,7 @@
 #include "TrayMenu.h"
 #include "SaveStates.h"
 #include "NativeClip.h"
+#include "BuiltinSurround.h"
 
 #include <array>
 #include <atomic>
@@ -1660,11 +1661,13 @@ public:
 
         loadPluginCache();
         refreshPluginList();
-        const File lastPlugin (settings->getValue ("pluginPath"));
+        const auto lastPath = settings->getValue ("pluginPath");
         if (safeMode)
             pluginBox.setSelectedId (0, dontSendNotification); // choosing it again loads it
-        else if (lastPlugin.exists())
-            loadPlugin (lastPlugin, settings->getValue ("pluginName"));
+        else if (lastPath == builtin::path || ! settings->containsKey ("pluginPath"))
+            loadBuiltin(); // the built-in Headphone Surround: also when nothing else is set as default
+        else if (File::isAbsolutePath (lastPath) && File (lastPath).exists())
+            loadPlugin (File (lastPath), settings->getValue ("pluginName"));
         // Plugins are scanned once (first start) and afterwards only on "Rescan plugins", so
         // no plugin is opened in the background on a normal start.
         if (! safeMode && ! cache.getBoolValue ("pluginsScanned", false))
@@ -2479,6 +2482,19 @@ private:
         refreshPluginList(); // shows the current plugin until the new one is loaded
     }
 
+    // The user picks the built-in Headphone Surround: like any other plugin, with its defaults.
+    void switchToBuiltin()
+    {
+        confirmUnsaved ("changing the plugin", [safe = Component::SafePointer<MainComponent> (this)]
+        {
+            if (safe == nullptr)
+                return;
+            safe->forgetPluginSettings();
+            safe->loadBuiltin();
+        });
+        refreshPluginList();
+    }
+
     // One entry of the plugin list. A file can hold several plugins (a "shell", e.g. Waves'
     // WaveShell): each plugin inside it gets its own entry (name not empty).
     struct PluginEntry
@@ -2488,6 +2504,7 @@ private:
     };
 
     static constexpr int rescanItemId = 100000;
+    static constexpr int builtinItemId = 100001;
 
     // Plugins found by the last scan inside this file (empty if it was not scanned).
     Array<PluginDescription> typesInFile (const File& file) const
@@ -2595,6 +2612,7 @@ private:
 
         pluginBox.clear (dontSendNotification);
         pluginBox.addItem ("(none - headphone correction only)", 1);
+        pluginBox.addItem (builtin::displayName, builtinItemId); // always there, cannot be removed
         pluginBox.addSeparator();
         int id = 2;
         // Plugins that crashed during a scan stay in the list and can still be loaded by hand.
@@ -2608,13 +2626,15 @@ private:
 
         const auto path = settings->getValue ("pluginPath");
         const auto name = settings->getValue ("pluginName");
-        const File current (path);
+        const File current (File::isAbsolutePath (path) ? File (path) : File());
         int index = -1;
         for (int i = 0; i < (int) installedPlugins.size(); ++i)
             if (installedPlugins[(size_t) i].file == current && installedPlugins[(size_t) i].name == name)
                 index = i;
         if (path.isEmpty())
             pluginBox.setSelectedId (1, dontSendNotification);
+        else if (path == builtin::path)
+            pluginBox.setSelectedId (builtinItemId, dontSendNotification);
         else if (index >= 0)
             pluginBox.setSelectedId (index + 2, dontSendNotification);
         else if (current.exists())
@@ -2632,6 +2652,8 @@ private:
         }
         if (id == 1)
             return switchPlugin ({}, {}); // no plugin: dry signal, e.g. headphone correction only
+        if (id == builtinItemId)
+            return switchToBuiltin();
         const int index = id - 2;
         if (isPositiveAndBelow (index, (int) installedPlugins.size()))
         {
@@ -2779,7 +2801,24 @@ private:
             return;
         }
 
-        settings->setValue ("pluginPath", file.getFullPathName());
+        finishLoading (file.getFullPathName(), chosenName);
+    }
+
+    // The built-in Headphone Surround, loaded like a plugin.
+    void loadBuiltin()
+    {
+        unloadPlugin();
+        pluginLoadedTime = Time::getMillisecondCounter();
+        plugin = std::make_unique<builtin::Surround>();
+        pluginDefaultLayout = plugin->getBusesLayout();
+        plugin->addListener (this);
+        finishLoading (builtin::path, {});
+    }
+
+    // The common part of loading: settings, saved state, channel layout, head tracking axes, editor.
+    void finishLoading (const String& path, const String& chosenName)
+    {
+        settings->setValue ("pluginPath", path);
         settings->setValue ("pluginName", chosenName);
         refreshPluginList();
 

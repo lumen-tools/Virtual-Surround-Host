@@ -7,6 +7,10 @@ Load a binaural room or speaker simulation plugin (e.g. APL Virtuoso, dearVR MON
 Road Studio 3) and send your whole system audio through it – games, music and films in 7.1 sound
 like real speakers in a room. No DAW, no HeSuVi, no complicated routing inside the plugin.
 
+**Works out of the box:** VSH brings its own plugin, **Headphone Surround (built-in)** – binaural
+rooms in the HeSuVi format (real studios and listening rooms), and you can import your own HeSuVi
+presets. It is used until you choose another plugin as default.
+
 **Head tracking is optional.** Virtual surround works without any head tracker. If you have one,
 the app can additionally turn the virtual room with your head movements.
 
@@ -23,6 +27,9 @@ Games / music / video (7.1)
 ## Features
 
 - **System-wide virtual surround:** everything your computer plays goes through the plugin.
+- **Built-in Headphone Surround:** ten binaural rooms (studios, listening rooms, dry HRIRs) plus your
+  own imported HeSuVi presets – no plugin needed to start. Head tracking has no effect on it (the
+  rooms are fixed recordings); for head tracking choose a plugin that can turn the sound.
 - **Hosts any VST3 plugin** – including plugins inside shell files such as Waves' WaveShell.
 - **Optional head tracking via OSC** in the open IEM SceneRotator format (yaw/pitch/roll). The app turns the plugin's own
   yaw / pitch / roll parameters, so it works with any plugin that has such controls.
@@ -45,7 +52,7 @@ Games / music / video (7.1)
 |---|---|---|
 | Virtual audio device | [VB-Audio HiFi-Cable](https://vb-audio.com/Cable/) | [BlackHole 16ch](https://existential.audio/blackhole/) |
 | Audio driver | none – built in (**VSH Direct**) | none – built in (**VSH Direct**) |
-| Plugin | a binaural / speaker simulation plugin as **VST3** | same |
+| Plugin | none needed – **Headphone Surround (built-in)**; or any binaural / speaker simulation plugin as **VST3** | same |
 | Head tracker (optional) | anything that sends the **IEM SceneRotator** OSC format | same |
 
 **Head trackers:** any tracker or app that sends the open OSC format of the
@@ -104,7 +111,8 @@ The app is not commercially code-signed, so the system warns once:
    48000 Hz). Set your headphones to that rate too.
 
 **2. Virtual Surround Host**
-1. Start the app and pick your plugin from the **Plugin** list (or **Browse...**).
+1. Start the app. It starts with **Headphone Surround (built-in)**; pick a room there, or another
+   plugin from the **Plugin** list (or **Browse...**).
 2. **Audio settings...**:
    - Audio device type **VSH Direct**
    - Output: **your headphones**

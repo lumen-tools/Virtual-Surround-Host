@@ -1,3 +1,6 @@
-## What's new in 3.0.8
+## What's new in 3.1.0
 
-- **Windows: no more short volume drops with "Volume keys → headphones".** If Windows briefly refused to set the headphones' volume (for example while another program opened the device), VSH took the headphones for ones without a volume control and turned the sound down a second time itself, until it opened them again two seconds later. A single refusal is no longer read that way: VSH opens the headphones again at the next check and leaves the sound as it is. Its own volume is only used for headphones that keep refusing for three seconds.
+- **Built-in plugin: Headphone Surround.** VSH now brings its own binaural surround – no VST3 plugin needed to start. It has ten rooms (studios, listening rooms and two dry HRIRs, the same as Sidebar's headphone surround), and you can import your own HeSuVi presets with **Import HeSuVi preset...**; on Windows, the presets of an installed HeSuVi are listed too.
+- **VSH starts with it** when no other plugin is set as default, so the very first start already plays surround. A default save state with another plugin (or with none) works as before.
+- **Works like any other plugin:** it is always first in the plugin list and cannot be removed; channels, headphone correction, volume keys, save states and everything else work as usual. Head tracking stays visible but has no effect on it – its rooms are fixed recordings. For head tracking, choose a plugin that can turn the sound.
+- On Windows and Mac.

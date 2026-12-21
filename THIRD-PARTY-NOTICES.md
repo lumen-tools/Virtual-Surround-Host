@@ -16,6 +16,7 @@ of everything compiled into the program are shown in the app under **About & lic
 | SheenBidi (bundled with JUCE) | Apache 2.0 | |
 | libpng, zlib (bundled with JUCE) | libpng / zlib licenses | |
 | jpeglib (bundled with JUCE) | IJG license | This software is based in part on the work of the Independent JPEG Group. |
+| Rooms of the built-in Headphone Surround (from [Decky Headphone Surround](https://github.com/lumen-tools/Decky-Headphone-Surround)) | ASH IR Dataset: CC BY-NC-SA 4.0 (Shanon Pearce); dry rooms: SADIE II, Apache 2.0 (University of York) | Binaural room impulse responses in the HeSuVi layout, downloaded at build time (fixed commit, checked by SHA-256) and compiled into the program. |
 
 ## Used at run time, not distributed
 
