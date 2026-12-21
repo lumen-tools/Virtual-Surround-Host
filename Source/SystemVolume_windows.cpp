@@ -138,7 +138,11 @@ struct Endpoint
         if (FAILED (ep->GetMute (&mute)) || (mute != FALSE) != muted)
             ok = SUCCEEDED (ep->SetMute (muted ? TRUE : FALSE, nullptr)) && ok;
         if (! ok)
+        {
+            // Opened again on the next check, not in two seconds: one refusal must not last.
             volume.Reset();
+            lastLookup = std::chrono::steady_clock::now() - std::chrono::seconds (3);
+        }
         return ok;
     }
 };

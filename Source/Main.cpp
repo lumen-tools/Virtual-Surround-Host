@@ -3328,13 +3328,24 @@ private:
         // key, and until then the volume was turned down twice (software fallback + headphones).
         volumeTargetWritable = volumeControl.writeTarget (src.scalar, src.muted);
 
+        // A single refusal (the system briefly refusing while another program opens the device) is no
+        // reason for VSH's own gain: that turned the sound down twice for a moment. The headphones are
+        // opened again at the next check; only headphones that keep refusing for 3 s count as ones
+        // without a volume control of their own.
+        const auto now = Time::getMillisecondCounter();
+        if (volumeTargetWritable)
+            volumeTargetFailingSince = 0;
+        else if (volumeTargetFailingSince == 0)
+            volumeTargetFailingSince = jmax ((uint32) 1, now);
+        const bool noVolumeControl = ! volumeTargetWritable && now - volumeTargetFailingSince >= 3000;
+
         float inputGain = 1.0f, outputGain = 1.0f;
         if (volumeTargetWritable)
         {
             if (src.appliedToSignal && ! src.muted)
                 inputGain = Decibels::decibelsToGain (-jmax (src.decibels, -60.0f));
         }
-        else if (! src.appliedToSignal)
+        else if (noVolumeControl && ! src.appliedToSignal)
         {
             outputGain = src.muted ? 0.0f : Decibels::decibelsToGain (src.decibels, -100.0f);
         }
@@ -4508,6 +4519,7 @@ private:
     sysvol::Control volumeControl;
     String volumeSource, volumeTarget;
     bool volumeNeedsSync = true, volumeTargetWritable = true, volumeSourceIsLoopback = false;
+    uint32 volumeTargetFailingSince = 0; // when setting the headphones' volume began to fail (0: it works)
     bool volumeTakeOverHeadphones = false; // set when the switch is turned on by hand
     int volumeHoldTicks = 0;
    #if JUCE_WINDOWS
