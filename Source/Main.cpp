@@ -15,11 +15,13 @@
 #include "SaveStates.h"
 #include "NativeClip.h"
 #include "BuiltinSurround.h"
+#include "AutoEqData.h"
 
 #include <array>
 #include <atomic>
 #include <cmath>
 #include <complex>
+#include <set>
 
 using namespace juce;
 
@@ -4149,7 +4151,7 @@ private:
         dialogs.add (o.launchAsync());
     }
 
-    // The downloaded headphone lists, kept for this session only (no file).
+    // The headphone lists downloaded in this session (they are also saved on disk, see AutoEqData.h).
     static String& autoEqIndexCache (bool all)
     {
         static String recommended, index;
@@ -4255,40 +4257,70 @@ private:
             g.drawText (e.source, width - 224, 0, 220, height, Justification::centredRight);
         }
 
+        // Shows the newest list VSH has at once (downloaded before, or the one that came with the program),
+        // then looks for the current one online; offline, the list it has stays.
         void loadIndex (bool forceDownload)
         {
             const bool all = showAllButton.getToggleState();
-            if (! forceDownload && autoEqIndexCache (all).isNotEmpty())
-            {
-                setEntries (parseAutoEqIndex (autoEqIndexCache (all)), "List loaded.");
+            const bool downloadedNow = autoEqIndexCache (all).isNotEmpty();
+            const auto have = downloadedNow ? autoEqIndexCache (all) : autoeq::storedIndex (all);
+            if (have.isNotEmpty())
+                setEntries (withBundled (parseAutoEqIndex (have), all), downloadedNow ? "List loaded." : "Saved list.");
+            if (! forceDownload && downloadedNow)
                 return;
-            }
-            status.setText ("Downloading headphone list...", dontSendNotification);
+            status.setText (have.isNotEmpty() ? "Looking for a newer list..." : "Downloading headphone list...", dontSendNotification);
             Component::SafePointer<AutoEqSearch> safe (this);
             const auto file = String (all ? "INDEX.md" : "README.md");
-            Thread::launch ([safe, all, file]
+            const bool hadList = have.isNotEmpty();
+            Thread::launch ([safe, all, file, hadList]
             {
                 const auto text = downloadText (autoEqBase + file);
-                MessageManager::callAsync ([safe, all, text]
+                MessageManager::callAsync ([safe, all, text, hadList]
                 {
                     if (safe == nullptr)
                         return;
                     auto parsed = parseAutoEqIndex (text);
                     if (parsed.empty())
                     {
-                        safe->status.setText ("Could not download the list - check your internet connection.", dontSendNotification);
+                        safe->status.setText (hadList ? "Offline: " + String ((int) safe->entries.size()) + " profiles from the saved list."
+                                                      : "Could not download the list - check your internet connection.",
+                                              dontSendNotification);
                         return;
                     }
                     autoEqIndexCache (all) = text;
-                    safe->setEntries (std::move (parsed), "List downloaded.");
+                    autoeq::save (autoeq::indexFile (all), text);
+                    safe->setEntries (withBundled (std::move (parsed), all), "List downloaded.");
                 });
             });
         }
 
+        // The recommended list also keeps every headphone that came with the program (offline use).
+        static std::vector<AutoEqEntry> withBundled (std::vector<AutoEqEntry> e, bool all)
+        {
+            if (all)
+                return e;
+            static const auto bundledEntries = parseAutoEqIndex (autoeq::bundled().index);
+            std::set<String> known;
+            for (auto& x : e)
+                known.insert (x.path);
+            for (auto& x : bundledEntries)
+                if (known.insert (x.path).second)
+                    e.push_back (x);
+            std::stable_sort (e.begin(), e.end(), [] (const AutoEqEntry& a, const AutoEqEntry& b)
+                              { return a.name.compareNatural (b.name) < 0; });
+            return e;
+        }
+
         void setEntries (std::vector<AutoEqEntry> e, const String& message)
         {
+            // The selected headphone stays selected when the list is replaced by a newer one.
+            const int row = list.getSelectedRow();
+            const auto selected = isPositiveAndBelow (row, (int) shown.size()) ? entries[(size_t) shown[(size_t) row]].path : String();
             entries = std::move (e);
             filter();
+            for (int i = 0; i < (int) shown.size(); ++i)
+                if (selected.isNotEmpty() && entries[(size_t) shown[(size_t) i]].path == selected)
+                    list.selectRow (i);
             status.setText (message + " " + String ((int) entries.size()) + " profiles.", dontSendNotification);
         }
 
@@ -4323,12 +4355,22 @@ private:
             const auto url = autoEqBase + e.path + "/" + e.path.fromLastOccurrenceOf ("/", false, false)
                              + "%20ParametricEQ.txt";
             const auto name = e.name + " (" + e.source.upToFirstOccurrenceOf (" on ", false, false) + ")";
+            const auto path = e.path;
             status.setText ("Downloading " + e.name + "...", dontSendNotification);
             Component::SafePointer<AutoEqSearch> safe (this);
-            Thread::launch ([safe, url, name]
+            Thread::launch ([safe, url, name, path]
             {
-                const auto text = downloadText (url);
-                MessageManager::callAsync ([safe, text, name]
+                // Online: the current profile (kept on disk); offline: the saved or built-in one.
+                auto text = downloadText (url);
+                bool saved = false;
+                if (! parseAutoEq (text).isEmpty())
+                    autoeq::save (autoeq::profileFile (path), text);
+                else
+                {
+                    text = autoeq::storedProfile (path);
+                    saved = true;
+                }
+                MessageManager::callAsync ([safe, text, name, saved]
                 {
                     if (safe == nullptr)
                         return;
@@ -4338,7 +4380,7 @@ private:
                         return;
                     }
                     safe->owner.storeEq (name, text);
-                    safe->status.setText ("In use: " + name, dontSendNotification);
+                    safe->status.setText ("In use: " + name + (saved ? " (saved copy - offline)" : ""), dontSendNotification);
                 });
             });
         }

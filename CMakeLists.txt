@@ -129,10 +129,39 @@ file(APPEND "${VSH_NOTICES}" "\n================================================
 file(READ "${VSH_ROOMS_DIR}/LICENSE-SADIE.txt" text)
 file(APPEND "${VSH_NOTICES}" "\n==============================================================================\nDry rooms of the built-in Headphone Surround (SADIE II, Apache 2.0)\n==============================================================================\n\n${text}\n")
 
+# AutoEq profiles that come with the program: the "Recommended Results" (one measurement per
+# headphone) of a fixed AutoEq commit, so the headphone correction search works offline from the
+# first start. Online, VSH still loads the current list and profiles (see AutoEqData.h).
+set(VSH_AUTOEQ_COMMIT 7ae0f56d53074872b028649617a22bbb4232feb7)
+set(VSH_AUTOEQ_DATA "${CMAKE_CURRENT_BINARY_DIR}/AutoEqProfiles.dat")
+if(NOT EXISTS "${VSH_AUTOEQ_DATA}")
+    find_package(Git REQUIRED)
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    set(autoeq "${CMAKE_CURRENT_BINARY_DIR}/autoeq-src")
+    file(REMOVE_RECURSE "${autoeq}")
+    foreach(step
+            "init|-q|${autoeq}"
+            "-C|${autoeq}|remote|add|origin|https://github.com/jaakkopasanen/AutoEq.git"
+            "-C|${autoeq}|config|core.longpaths|true"
+            "-C|${autoeq}|sparse-checkout|set|--no-cone|/LICENSE|/results/README.md|/results/**/*ParametricEQ.txt"
+            "-C|${autoeq}|fetch|-q|--depth|1|--filter=blob:none|origin|${VSH_AUTOEQ_COMMIT}"
+            "-C|${autoeq}|checkout|-q|FETCH_HEAD")
+        string(REPLACE "|" ";" args "${step}")
+        execute_process(COMMAND "${GIT_EXECUTABLE}" ${args} COMMAND_ERROR_IS_FATAL ANY)
+    endforeach()
+    execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_autoeq_data.py"
+                            "${GIT_EXECUTABLE}" "${autoeq}" "${VSH_AUTOEQ_DATA}"
+                    COMMAND_ERROR_IS_FATAL ANY)
+    file(COPY_FILE "${autoeq}/LICENSE" "${CMAKE_CURRENT_BINARY_DIR}/AutoEq-LICENSE.txt")
+endif()
+file(READ "${CMAKE_CURRENT_BINARY_DIR}/AutoEq-LICENSE.txt" text)
+file(APPEND "${VSH_NOTICES}" "\n==============================================================================\nAutoEq headphone profiles (MIT)\n==============================================================================\n\n${text}\n")
+
 juce_add_binary_data(VirtualSurroundHostData SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
     "${CMAKE_CURRENT_SOURCE_DIR}/icon.png"
     "${VSH_NOTICES}"
+    "${VSH_AUTOEQ_DATA}"
     ${VSH_ROOM_FILES})
 
 # Diagnose build (Mac): AddressSanitizer stops the app at the very first wrong memory access

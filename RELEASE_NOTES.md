@@ -1,4 +1,11 @@
-## What's new in 3.1.0
+## What's new in 3.2.0
+
+- **AutoEq profiles come with VSH.** About 6000 headphones (AutoEq's recommended measurement for each) are built in, so the headphone correction search works right after installing, even without internet.
+- **Online, VSH still uses the newest data:** the search shows the built-in list at once and looks for the current one in the background; new headphones are added. Choosing a headphone uses the current profile when online and the built-in one when offline.
+- **Downloads are kept:** lists and profiles that VSH downloaded are saved next to the save states (folder *AutoEq*), so they are there offline too – before, the list was only kept until VSH was closed. "Show all measurements" still comes from the internet, and is kept as well once downloaded.
+
+## Also new since 3.0.8 (from 3.1.0)
+
 
 - **Built-in plugin: Headphone Surround.** VSH now brings its own binaural surround – no VST3 plugin needed to start. It has ten rooms (studios, listening rooms and two dry HRIRs, the same as Sidebar's headphone surround), and you can import your own HeSuVi presets with **Import HeSuVi preset...**; on Windows, the presets of an installed HeSuVi are listed too.
 - **VSH starts with it** when no other plugin is set as default, so the very first start already plays surround. A default save state with another plugin (or with none) works as before.

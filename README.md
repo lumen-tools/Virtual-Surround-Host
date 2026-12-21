@@ -34,7 +34,8 @@ Games / music / video (7.1)
 - **Optional head tracking via OSC** in the open IEM SceneRotator format (yaw/pitch/roll). The app turns the plugin's own
   yaw / pitch / roll parameters, so it works with any plugin that has such controls.
 - **Headphone correction** with profiles from the [AutoEq](https://github.com/jaakkopasanen/AutoEq)
-  database – zero latency, also usable on its own as a system-wide headphone EQ.
+  database – zero latency, also usable on its own as a system-wide headphone EQ. About 6000
+  headphones are built in (works offline); online, VSH uses the current AutoEq data.
 - **VSH Direct:** connects the virtual audio device to your headphones by itself – no FlexASIO, no
   aggregate device. It keeps both devices in sync (clock drift correction), so there are no
   clicks after a few minutes of playback.
