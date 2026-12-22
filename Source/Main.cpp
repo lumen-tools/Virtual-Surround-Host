@@ -4109,7 +4109,15 @@ private:
             name = playback ? name.dropLastCharacters ((int) strlen (vsh::LoopbackDevice::suffix)) : String();
            #endif
             if (name.isNotEmpty())
+            {
+                // A layout that 3.5.0 to 3.5.2 wrote on the Mac: side and rear were mixed up in VLC. Looked at once per device.
+                if (name != repairedCable)
+                {
+                    repairedCable = name;
+                    cablesetup::repair (name.toStdString());
+                }
                 found = speakersetup::of (name.toStdString());
+            }
         }
         if (layoutForSpeakers (found) < 0)
             found = 0;
@@ -4909,6 +4917,7 @@ private:
     bool volumeTakeOverHeadphones = false; // set when the switch is turned on by hand
     int volumeHoldTicks = 0;
     bool formatRefused = false, settingUpCable = false;     // see chooseFormat
+    String repairedCable;                                   // see updateInputFormat
     int detectedSpeakers = 0; // the input format read from the recorded device, 0: chosen by hand
    #if JUCE_WINDOWS
     std::unique_ptr<AudioIODeviceType> wasapiNames; // render device names, for the virtual cable's playback side

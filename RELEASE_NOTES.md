@@ -1,5 +1,6 @@
 ## What's new in 3.5.3
 
+- **Mac: side and rear were mixed up in VLC** once VSH had set BlackHole up for 7.1. VSH now writes the speaker setup the way Audio MIDI Setup does, and puts an existing one right when it starts. Start the video again afterwards.
 - **Channels:** the numbers follow the speakers, so *Standard* reads 1 to 8 on Windows as well, and *Side/Rear swapped* shows side on 7/8 and rear on 5/6. Before, it was the other way round, because Windows itself sends the rear pair first. The sound is the same.
 
 ## New in 3.5.2

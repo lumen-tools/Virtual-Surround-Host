@@ -4,3 +4,4 @@
 #include "CableSetup.h"
 
 bool cablesetup::set (const std::string&, int) { return false; }
+bool cablesetup::repair (const std::string&) { return false; }
