@@ -211,8 +211,13 @@ private:
 class DirectDevice : public AudioIODevice
 {
 public:
+    // ASIO drivers are listed among the outputs with this suffix (Windows).
+    static constexpr const char* asioSuffix = " [ASIO]";
+
+    // Named exactly as it is listed: JUCE takes a device whose name is not in the list for unplugged and opens it again
+    // at every change of the list. Without the suffix that interrupted ASIO every few seconds.
     DirectDevice (const String& typeName, std::unique_ptr<AudioIODevice> outputDevice, std::unique_ptr<AudioIODevice> inputDevice)
-        : AudioIODevice (outputDevice->getName(), typeName),
+        : AudioIODevice (outputDevice->getName() + (outputDevice->getTypeName() == "ASIO" ? asioSuffix : ""), typeName),
           output (std::move (outputDevice)), input (std::move (inputDevice)) {}
 
     ~DirectDevice() override { close(); }
@@ -703,8 +708,7 @@ public:
        #endif
     }
 
-    // ASIO drivers are listed among the outputs with this suffix (Windows).
-    static constexpr const char* asioSuffix = " [ASIO]";
+    static constexpr const char* asioSuffix = DirectDevice::asioSuffix;
     static bool isAsioName (const String& deviceName) { return deviceName.endsWith (asioSuffix); }
 
     explicit DirectAudioType (std::unique_ptr<AudioIODeviceType> systemType)
@@ -713,7 +717,14 @@ public:
        #if JUCE_WINDOWS && JUCE_ASIO
         asio.reset (AudioIODeviceType::createAudioIODeviceType_ASIO());
        #endif
-        check.onChange = [this] { updateStopped(); callDeviceChangeListeners(); };
+        // Told on only if it matters: a list looks different, or the wanted driver is waited for.
+        check.onChange = [this]
+        {
+            const auto before = stoppedNames();
+            updateStopped();
+            if (stoppedNames() != before || (isAsioName (wantedOutput) && ! asioInUse (wantedOutput)))
+                callDeviceChangeListeners();
+        };
         inner->addListener (this);
     }
 
@@ -782,6 +793,9 @@ public:
     void checkAsio (bool onlyStopped)
     {
        #if JUCE_WINDOWS
+        // Opening other drivers over and over can disturb the one that is playing.
+        if (onlyStopped && ! asioToken.expired())
+            return;
         StringArray drivers;
         for (auto& n : asioOutputs)
             if (! asioInUse (n) && ! check.isFresh (driverOf (n))
