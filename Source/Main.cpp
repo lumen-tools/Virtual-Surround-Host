@@ -11,6 +11,7 @@
 #include "BinaryData.h"
 #include "DirectDevice.h"
 #include "SystemVolume.h"
+#include "SpeakerSetup.h"
 #include "TrayMenu.h"
 #include "SaveStates.h"
 #include "NativeClip.h"
@@ -1766,7 +1767,8 @@ public:
     {
         PropertySet s;
         s.addAllPropertiesFrom (*settings);
-        s.setValue ("layout", layoutBox.getSelectedItemIndex());
+        // (the format chosen by hand; one that is read from the cable is no setting)
+        s.setValue ("layout", jlimit (0, layoutBox.getNumItems() - 1, settings->getIntValue ("layout", 0)));
         s.setValue ("speakerSim", speakerSimButton.getToggleState());
         s.setValue ("autoeqEnabled", autoEqButton.getToggleState());
         s.setValue ("volumeKeysFollow", volumeFollowButton.getToggleState());
@@ -2321,7 +2323,17 @@ public:
             audioButton.setBounds (r.removeFromRight (130));
             text (line (20), shownInput.isNotEmpty() ? shownInput : String ("No device chosen"), false, true);
             y += 8;
-            layoutBox.setBounds (line (30));
+            layoutBox.setVisible (detectedSpeakers == 0);
+            if (detectedSpeakers == 0)
+                layoutBox.setBounds (line (30));
+            else
+            {
+                auto f = line (24);
+                const String name = layoutBox.getText().upToFirstOccurrenceOf (" (", false, false);
+                const int w = 14 + (int) GlyphArrangement::getStringWidth (ui::font (14.5f), name);
+                text (f.removeFromLeft (w), name, false);
+                text (f, "set in your audio device", false, true);
+            }
             channelsButton.setBounds (line (30));
             y += 6;
             meters.names = pluginChannelNames();
@@ -3702,6 +3714,7 @@ private:
         {
             lastRoutingCheck = now;
             updateRouting();
+            updateInputFormat();
             publishStatus();
         }
         const int rate = (int) (angleMessages - lastCountedAngles) * 2;
@@ -3889,6 +3902,60 @@ private:
         return pluginChannel < (int) inputMap.size() ? inputMap[(size_t) pluginChannel] : pluginChannel;
     }
 
+    // The standard and the swapped routing sort the four surround channels of 7.1. A cable set up for
+    // 5.1 or stereo has no such channels: there everything goes straight through.
+    int effectiveSource (int pluginChannel) const
+    {
+        const bool noRearPair = detectedSpeakers == 2 || detectedSpeakers == 6;
+        return noRearPair && routingMode != "custom" ? pluginChannel : sourceFor (pluginChannel);
+    }
+
+    // The input format follows the speaker setup of the recorded device (e.g. Hi-Fi Cable, BlackHole).
+    // Only if that is not known, it is chosen in VSH.
+    void updateInputFormat()
+    {
+        auto* device = deviceManager.getCurrentAudioDevice();
+        if (device == nullptr || dynamic_cast<vsh::PlaceholderDevice*> (device) != nullptr)
+            return; // not connected: keep what it was
+        AudioDeviceManager::AudioDeviceSetup setup;
+        deviceManager.getAudioDeviceSetup (setup);
+        int found = 0;
+        if (deviceManager.getCurrentAudioDeviceType() == vsh::DirectAudioType::name)
+        {
+            auto name = setup.inputDeviceName;
+           #if JUCE_WINDOWS
+            const bool playback = name.endsWith (vsh::LoopbackDevice::suffix);
+            name = playback ? name.dropLastCharacters ((int) strlen (vsh::LoopbackDevice::suffix)) : String();
+           #endif
+            if (name.isNotEmpty())
+                found = speakersetup::of (name.toStdString());
+        }
+        // Position in inputLayouts(): 7.1, 7.1.4, 5.1, stereo.
+        const int index = found == 8 ? 0 : found == 12 ? 1 : found == 6 ? 2 : found == 2 ? 3 : -1;
+        if (index < 0)
+            found = 0;
+        if (found == detectedSpeakers)
+            return;
+        detectedSpeakers = found;
+
+        const int wanted = index >= 0 ? index : jlimit (0, layoutBox.getNumItems() - 1, settings->getIntValue ("layout", 0));
+        for (int ch = 0; ch < HostEngine::maxChannels; ++ch)
+            engine.setInputSource (ch, effectiveSource (ch));
+        // All channels of the format have to be recorded (after 5.1, the last two of 7.1 were off).
+        if (found > 0 && setup.inputChannels.countNumberOfSetBits() < found && device->getInputChannelNames().size() >= found)
+        {
+            setup.useDefaultInputChannels = false;
+            setup.inputChannels.setRange (0, found, true);
+            deviceManager.setAudioDeviceSetup (setup, true);
+        }
+        if (wanted != layoutBox.getSelectedItemIndex())
+        {
+            layoutBox.setSelectedItemIndex (wanted, dontSendNotification);
+            applyLayout();
+        }
+        resized();
+    }
+
     void setSource (int pluginChannel, int deviceChannel)
     {
         while ((int) inputMap.size() <= pluginChannel)
@@ -3910,7 +3977,7 @@ private:
         settings->removeValue ("swapSurrounds");
 
         for (int ch = 0; ch < HostEngine::maxChannels; ++ch)
-            engine.setInputSource (ch, sourceFor (ch));
+            engine.setInputSource (ch, effectiveSource (ch));
 
         const auto stored = tokens.joinIntoString (",");
         routingMode = stored == standardRouting ? "standard" : stored == swappedRouting ? "swapped" : "custom";
@@ -4655,6 +4722,7 @@ private:
     uint32 volumeTargetFailingSince = 0; // when setting the headphones' volume began to fail (0: it works)
     bool volumeTakeOverHeadphones = false; // set when the switch is turned on by hand
     int volumeHoldTicks = 0;
+    int detectedSpeakers = 0; // the input format read from the recorded device, 0: chosen by hand
    #if JUCE_WINDOWS
     std::unique_ptr<AudioIODeviceType> wasapiNames; // render device names, for the virtual cable's playback side
    #endif

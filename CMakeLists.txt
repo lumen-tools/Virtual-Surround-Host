@@ -39,16 +39,16 @@ juce_add_gui_app(VirtualSurroundHost
 
 target_sources(VirtualSurroundHost PRIVATE Source/Main.cpp)
 if(UNIX AND NOT APPLE)
-    target_sources(VirtualSurroundHost PRIVATE Source/SystemVolume_other.cpp)
+    target_sources(VirtualSurroundHost PRIVATE Source/SystemVolume_other.cpp Source/SpeakerSetup_other.cpp)
     target_link_libraries(VirtualSurroundHost PRIVATE curl) # Linux test builds: downloads via libcurl
 endif()
 if(WIN32)
-    target_sources(VirtualSurroundHost PRIVATE Source/SystemVolume_windows.cpp Source/LoopbackCapture_windows.cpp
+    target_sources(VirtualSurroundHost PRIVATE Source/SystemVolume_windows.cpp Source/SpeakerSetup_windows.cpp Source/LoopbackCapture_windows.cpp
                                             Source/TrayMenu_windows.cpp)
     target_link_libraries(VirtualSurroundHost PRIVATE ole32)
 endif()
 if(APPLE)
-    target_sources(VirtualSurroundHost PRIVATE Source/MicrophonePermission.mm Source/SystemVolume_mac.cpp
+    target_sources(VirtualSurroundHost PRIVATE Source/MicrophonePermission.mm Source/SystemVolume_mac.cpp Source/SpeakerSetup_mac.cpp
                                             Source/TrayMenu_mac.mm Source/NativeClip_mac.mm)
     target_link_libraries(VirtualSurroundHost PRIVATE "-framework AVFoundation" "-framework CoreAudio")
 endif()

@@ -120,7 +120,8 @@ The app is not commercially code-signed, so the system warns once:
    - Input: **Hi-Fi Cable Input (VB-Audio Hi-Fi Cable) [Loopback]**
    - Active input channels: all four pairs, **IN 0 + 1** to **IN 6 + 7**
    - Buffer size e.g. 256
-3. Set **Input** to **7.1 (8 channels)**.
+3. VSH reads the format (7.1, 5.1 or stereo) from the device – what you chose under **Configure**.
+   A list to choose it by hand only appears if the device does not tell.
 4. Check that **Channels** shows *Standard* – this is the default (on Windows it puts the side
    surrounds before the rear ones, as plugins expect them); otherwise click **Channels** →
    **Standard**.
@@ -186,7 +187,7 @@ attempts fail one after another – turn it off when you use FlexASIO.
    - Input: **BlackHole 16ch**
    - **8 inputs** active
    - Buffer size e.g. 128 or 256
-4. Set **Input** to **7.1 (8 channels)**. **Channels** stays on *Standard*.
+4. VSH reads the format (7.1) from BlackHole. **Channels** stays on *Standard*.
 
 <details>
 <summary><b>Alternative: aggregate device</b> (the setup required up to version 2.0.x – still works)</summary>
