@@ -136,7 +136,7 @@ as **"name" [ASIO]**. The input stays **Hi-Fi Cable Input (VB-Audio Hi-Fi Cable)
 - Set *Hi-Fi Cable Input* to a sample rate your interface supports; VSH opens the interface at that rate.
 - Many ASIO drivers work with one program at a time. To listen to a DAW this way, let the DAW play
   into *Hi-Fi Cable Input*, not into the interface.
-- ASIO has no Windows volume: with *Volume keys control headphones*, VSH turns the sound down itself.
+- ASIO has no Windows volume: with *Volume keys control output*, VSH turns the sound down itself.
 
 Then continue with [Head tracking](#head-tracking-optional).
 
