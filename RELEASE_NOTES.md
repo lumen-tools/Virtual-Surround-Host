@@ -1,4 +1,12 @@
-## What's new in 3.3.0
+## What's new in 3.4.0
+
+- **A new window.** The side now follows the sound: **Sound in** → **Plugin** → **Headphones**, joined by a line. You see at a glance what is connected and where the sound stops.
+- **Simpler:** head tracking shows its settings only while it is on, and what you rarely need is under **More settings** (volume keys, auto-reconnect, plugin zoom, tray, start with the system ...). Nothing was removed.
+- **Headphone Surround shows the room:** your place from above with all speakers; their waves light up with the sound of each channel. Rooms are chosen from a list next to it.
+- **Input levels** show only the channels that are used, with a peak line; a channel that clips turns red.
+- The same look on Windows and Mac, with its own typeface.
+
+## Also new since 3.2.0 (from 3.3.0)
 
 - **ASIO interfaces as output (Windows).** With **VSH Direct**, the output list in *Audio settings* now also shows your ASIO drivers, as *"name" [ASIO]*. So you can keep *Hi-Fi Cable Input* as the input and listen on the headphone output of your audio interface – no FlexASIO needed.
 - **Choose the output pair:** VSH starts with outputs 1 + 2; if your headphones are on another pair, tick that one instead under *Active output channels*.

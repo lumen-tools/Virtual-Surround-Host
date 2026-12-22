@@ -113,7 +113,7 @@ The app is not commercially code-signed, so the system warns once:
 
 **2. Virtual Surround Host**
 1. Start the app. It starts with **Headphone Surround (built-in)**; pick a room there, or another
-   plugin from the **Plugin** list (or **Browse...**).
+   plugin from the **Plugin** list (or **Open a plugin file...**).
 2. **Audio settings...**:
    - Audio device type **VSH Direct**
    - Output: **your headphones**
@@ -179,7 +179,7 @@ attempts fail one after another – turn it off when you use FlexASIO.
 
 **2. Virtual Surround Host**
 1. Start the app and allow **microphone access** (otherwise no audio arrives from BlackHole).
-2. Pick your plugin from the **Plugin** list (or **Browse...**).
+2. Pick your plugin from the **Plugin** list (or **Open a plugin file...**).
 3. **Audio settings...**:
    - Audio device type **VSH Direct**
    - Output: **your headphones**
@@ -225,7 +225,7 @@ the tracker rate.
 
 A save state holds **everything**: the plugin and all its settings, the audio device, input and
 channel routing, head tracking (port, parameters, invert), the headphone correction and every
-switch. The group **SAVE STATE** at the top shows which one is in use – or **No save state** if
+switch. The list at the top shows which one is in use – or **No save state** if
 none is loaded. The name is also shown in the window title.
 
 - **Nothing is saved automatically.** Click **Save** to write the current settings into the save
@@ -293,7 +293,7 @@ plugin's controls to you.
 
 <a id="flexasio-start-sound-windows"></a>**FlexASIO start sound (Windows, off by default; only for
 the FlexASIO setup).** FlexASIO only starts once its input receives audio, so normally you have to start playback first.
-With this switch on (group *FlexASIO*), the app plays a short, very quiet burst of soft
+With this switch on (under *More settings*), the app plays a short, very quiet burst of soft
 noise (about half a second) into the playback side of FlexASIO's input whenever FlexASIO is
 opened – at program start or when you choose it in *Audio settings...*. FlexASIO starts right
 away; nothing else is played. Automatic reconnects play no sound.

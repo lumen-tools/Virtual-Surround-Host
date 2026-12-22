@@ -2228,6 +2228,8 @@ public:
     void paint (Graphics& g) override
     {
         g.fillAll (ui::window);
+        g.setColour (ui::group);
+        g.fillRect (0, 0, sidebarWidth, getHeight());
         if (editor == nullptr)
         {
             g.setColour (ui::secondary);
@@ -2323,6 +2325,8 @@ public:
             channelsButton.setBounds (line (30));
             y += 6;
             meters.names = pluginChannelNames();
+            for (auto& n : meters.names) // JUCE's abbreviations in plain words
+                n = n == "Lfe" ? "Sub" : n == "Lss" || n == "Ls" ? "SL" : n == "Rss" || n == "Rs" ? "SR" : n == "Lrs" ? "RL" : n == "Rrs" ? "RR" : n;
             meters.setBounds (line (82));
             y += 22;
         }
@@ -4702,7 +4706,7 @@ private:
     static constexpr int sidebarWidth = 340;
     std::vector<int> inputMap; // device input channel for each plugin input channel, -1 = off
     String routingMode { "standard" }; // standard, swapped or custom (see applyInputMap)
-    TextButton browseButton { "Browse..." }, audioButton { "Audio settings..." }, aboutButton { "About & licenses" };
+    TextButton browseButton { "Open a plugin file..." }, audioButton { "Audio settings..." }, aboutButton { "About & licenses" };
     ToggleButton trayButton, autostartButton;
     TextButton exitButton { "Exit" }, moreButton { "More settings" };
     String shownInput, shownOutput;                    // device names in the signal path
