@@ -1590,11 +1590,12 @@ public:
             if (on || ! vsh::DirectAudioType::isAsioName (volumeTarget))
                 return apply();
             // An ASIO output has no volume of its own: without VSH's it plays at full level at once.
+            const Component::SafePointer<MainComponent> safe (this);    // (outside: MSVC does not take "this" in there)
             volumeFollowButton.setToggleState (true, dontSendNotification);
             AlertWindow::showAsync (MessageBoxOptions::makeOptionsOkCancel (MessageBoxIconType::WarningIcon, "This gets loud",
                                         "Without this switch, " + volumeTarget + " plays at full volume. Turn your interface or headphones down first.",
                                         "Play at full volume", "Cancel", this),
-                                    [safe = SafePointer<MainComponent> (this), apply] (int result) { if (safe != nullptr && result == 1) apply(); });
+                                    [safe, apply] (int result) { if (safe != nullptr && result == 1) apply(); });
         };
         volumeTimer.callback = [this] { followSystemVolume(); };
         clickTimer.callback = [this] { trackPluginInteraction(); };
