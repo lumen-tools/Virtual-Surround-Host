@@ -1,4 +1,12 @@
-## What's new in 3.2.0
+## What's new in 3.3.0
+
+- **ASIO interfaces as output (Windows).** With **VSH Direct**, the output list in *Audio settings* now also shows your ASIO drivers, as *"name" [ASIO]*. So you can keep *Hi-Fi Cable Input* as the input and listen on the headphone output of your audio interface – no FlexASIO needed.
+- **Choose the output pair:** VSH starts with outputs 1 + 2; if your headphones are on another pair, tick that one instead under *Active output channels*.
+- **Clock drift is corrected here too,** as with normal headphones, so there are no clicks after a few minutes.
+- **Volume keys:** ASIO has no Windows volume, so VSH turns the sound down itself.
+- The setup is described in the README (*Headphones on an audio interface*).
+
+## Also new since 3.1.0 (from 3.2.0)
 
 - **AutoEq profiles come with VSH.** About 6000 headphones (AutoEq's recommended measurement for each) are built in, so the headphone correction search works right after installing, even without internet.
 - **Online, VSH still uses the newest data:** the search shows the built-in list at once and looks for the current one in the background; new headphones are added. Choosing a headphone uses the current profile when online and the built-in one when offline.

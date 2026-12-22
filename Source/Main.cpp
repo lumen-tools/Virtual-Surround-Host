@@ -3378,7 +3378,9 @@ private:
             volumeTargetFailingSince = 0;
         else if (volumeTargetFailingSince == 0)
             volumeTargetFailingSince = jmax ((uint32) 1, now);
-        const bool noVolumeControl = ! volumeTargetWritable && now - volumeTargetFailingSince >= 3000;
+        // (an ASIO driver never has one: there VSH turns the sound down itself right away)
+        const bool noVolumeControl = ! volumeTargetWritable
+                                     && (vsh::DirectAudioType::isAsioName (volumeTarget) || now - volumeTargetFailingSince >= 3000);
 
         float inputGain = 1.0f, outputGain = 1.0f;
         if (volumeTargetWritable)

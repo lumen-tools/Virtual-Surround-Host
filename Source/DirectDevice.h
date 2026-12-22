@@ -15,6 +15,9 @@
 // resampling, at most +/- 0.2 %, in practice a few hundredths of a percent) so that it always
 // stays at its target fill level. Only the output channels (usually two) are resampled.
 //
+// On Windows the output can also be an ASIO driver ("<name> [ASIO]"), e.g. an audio interface with a
+// headphone output: the driver then plays what the FIFO holds, the input stays the loopback.
+//
 // Uses JUCE only (AbstractFifo, WindowedSincInterpolator, the system device types).
 
 #pragma once
@@ -217,7 +220,22 @@ public:
 
     StringArray getOutputChannelNames() override { return output->getOutputChannelNames(); }
     StringArray getInputChannelNames() override  { return input != nullptr ? input->getInputChannelNames() : StringArray(); }
-    std::optional<BigInteger> getDefaultOutputChannels() const override { return output->getDefaultOutputChannels(); }
+    std::optional<BigInteger> getDefaultOutputChannels() const override
+    {
+        if (isAsioOutput())
+        {
+            // An interface can have many outputs: start with the first pair, not with all of them.
+            BigInteger firstPair;
+            firstPair.setRange (0, 2, true);
+            return firstPair;
+        }
+        return output->getDefaultOutputChannels();
+    }
+
+    bool isAsioOutput() const { return output->getTypeName() == "ASIO"; }
+    bool hasControlPanel() const override { return output->hasControlPanel(); }
+    bool showControlPanel() override      { return output->showControlPanel(); }
+
     std::optional<BigInteger> getDefaultInputChannels() const override
     {
         return input != nullptr ? input->getDefaultInputChannels() : std::optional<BigInteger>();
@@ -395,7 +413,14 @@ private:
     struct OutputSide : public AudioIODeviceCallback
     {
         explicit OutputSide (DirectDevice& d) : owner (d) {}
-        void audioDeviceAboutToStart (AudioIODevice*) override {}
+        void audioDeviceAboutToStart (AudioIODevice* device) override
+        {
+            // An ASIO driver restarts by itself after a change in its control panel. Another sample
+            // rate than the input's would play at the wrong pitch: report it, so it is opened again.
+            if (owner.playing && owner.inputOpen && device != nullptr
+                && std::abs (device->getCurrentSampleRate() - owner.input->getCurrentSampleRate()) > 0.5)
+                owner.forwardError ("The sample rate of the ASIO driver was changed");
+        }
         void audioDeviceStopped() override {}
         void audioDeviceError (const String& e) override { owner.forwardError (e); }
 
@@ -646,9 +671,16 @@ public:
        #endif
     }
 
+    // ASIO drivers are listed among the outputs with this suffix (Windows).
+    static constexpr const char* asioSuffix = " [ASIO]";
+    static bool isAsioName (const String& deviceName) { return deviceName.endsWith (asioSuffix); }
+
     explicit DirectAudioType (std::unique_ptr<AudioIODeviceType> systemType)
         : AudioIODeviceType (name), inner (std::move (systemType))
     {
+       #if JUCE_WINDOWS && JUCE_ASIO
+        asio.reset (AudioIODeviceType::createAudioIODeviceType_ASIO());
+       #endif
         inner->addListener (this);
     }
 
@@ -662,6 +694,15 @@ public:
         loopbackInputs.clear();
         for (auto& n : inner->getDeviceNames (false))
             loopbackInputs.add (n + LoopbackDevice::suffix);
+        // ASIO drivers as outputs. FlexASIO is left out: it only wraps the devices listed here anyway.
+        asioOutputs.clear();
+        if (asio != nullptr)
+        {
+            asio->scanForDevices();
+            for (auto& n : asio->getDeviceNames (false))
+                if (! n.containsIgnoreCase ("FlexASIO"))
+                    asioOutputs.add (n + asioSuffix);
+        }
        #endif
     }
 
@@ -669,8 +710,8 @@ public:
     {
         auto names = inner->getDeviceNames (forInput);
        #if JUCE_WINDOWS
-        if (forInput)
-            names.addArray (loopbackInputs);
+        // (after the system's own outputs, so getDefaultDeviceIndex stays right)
+        names.addArray (forInput ? loopbackInputs : asioOutputs);
        #endif
         // The save state's devices that are not connected right now stay in the list, so the
         // chosen devices never change by themselves (the status line tells that one is missing).
@@ -686,7 +727,7 @@ public:
     bool isConnected (const String& name, bool isInput) const
     {
        #if JUCE_WINDOWS
-        if (isInput && loopbackInputs.contains (name))
+        if ((isInput ? loopbackInputs : asioOutputs).contains (name))
             return true;
        #endif
         return inner->getDeviceNames (isInput).contains (name);
@@ -718,7 +759,8 @@ public:
     int getIndexOfDevice (AudioIODevice* d, bool asInput) const override
     {
         if (auto* direct = dynamic_cast<DirectDevice*> (d))
-            return getDeviceNames (asInput).indexOf (asInput ? direct->getInputName() : direct->getOutputName());
+            return getDeviceNames (asInput).indexOf (asInput ? direct->getInputName()
+                                                             : direct->getOutputName() + (direct->isAsioOutput() ? asioSuffix : ""));
         if (auto* placeholder = dynamic_cast<PlaceholderDevice*> (d))
             return getDeviceNames (asInput).indexOf (asInput ? placeholder->getInputName() : placeholder->getOutputName());
         return -1;
@@ -732,7 +774,14 @@ public:
         // they are there again.
         if (! isConnected (outputName, false) || (inputName.isNotEmpty() && ! isConnected (inputName, true)))
             return new PlaceholderDevice (outputName, inputName, getTypeName(), wantedRate, wantedBufferSize);
-        std::unique_ptr<AudioIODevice> out (inner->createDevice (outputName, {}));
+        std::unique_ptr<AudioIODevice> out;
+        if (isAsioName (outputName))
+        {
+            if (asio != nullptr)
+                out.reset (asio->createDevice (outputName.dropLastCharacters ((int) strlen (asioSuffix)), {}));
+        }
+        else
+            out.reset (inner->createDevice (outputName, {}));
         if (out == nullptr)
             return nullptr;
         std::unique_ptr<AudioIODevice> in;
@@ -753,13 +802,13 @@ private:
         callDeviceChangeListeners();
     }
 
-    std::unique_ptr<AudioIODeviceType> inner;
+    std::unique_ptr<AudioIODeviceType> inner, asio;
     StringArray missingOutputs, missingInputs;
     String wantedOutput, wantedInput;
     double wantedRate = 0;
     int wantedBufferSize = 0;
    #if JUCE_WINDOWS
-    StringArray loopbackInputs;
+    StringArray loopbackInputs, asioOutputs;
    #endif
 };
 } // namespace vsh

@@ -130,6 +130,14 @@ headphones. The two devices run on their own clocks, which drift apart slowly; V
 them in sync (with an inaudible, tiny speed adjustment), so there are no clicks after a few
 minutes of playback.
 
+**Headphones on an audio interface (ASIO).** The ASIO drivers of your PC are in the **Output** list too,
+as **"name" [ASIO]**. The input stays **Hi-Fi Cable Input (VB-Audio Hi-Fi Cable) [Loopback]**.
+- *Active output channels*: tick only the pair your headphones are connected to (e.g. outputs 3 + 4).
+- Set *Hi-Fi Cable Input* to a sample rate your interface supports; VSH opens the interface at that rate.
+- Many ASIO drivers work with one program at a time. To listen to a DAW this way, let the DAW play
+  into *Hi-Fi Cable Input*, not into the interface.
+- ASIO has no Windows volume: with *Volume keys control headphones*, VSH turns the sound down itself.
+
 Then continue with [Head tracking](#head-tracking-optional).
 
 <details>
