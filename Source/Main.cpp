@@ -1698,7 +1698,12 @@ public:
         headIndicator.getAngles = [this] { return lastAngles; };
 
         sidebar.addAndMakeVisible (meters);
-        meters.takePeak = [this] (int ch) { return engine.takeInputPeak (ch); };
+        // With the built-in Headphone Surround after its gain.
+        meters.takePeak = [this] (int ch)
+        {
+            auto* surround = dynamic_cast<builtin::Surround*> (plugin.get());
+            return engine.takeInputPeak (ch) * (surround != nullptr && speakerSimButton.getToggleState() ? surround->getGain() : 1.0f);
+        };
 
         deviceManager.addChangeListener (this);
         deviceManager.addAudioCallback (&engine);

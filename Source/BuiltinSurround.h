@@ -189,6 +189,9 @@ private:
     Surround& surround;
     ListBox roomList;
     TextButton importButton { "Import HeSuVi preset..." };
+    Label gainTitle { {}, "Gain" }, gainValue;
+    Slider gainSlider { Slider::LinearHorizontal, Slider::NoTextBox };
+    void showGain();
     std::vector<Room> list;
     std::unique_ptr<FileChooser> chooser;
     String message;
@@ -211,9 +214,15 @@ public:
     String getRoom() const { return room; }
     String getRoomError() const { return roomError; }
 
+    // Turns the room down before the limiter: loud presets push a hard kick into it, which can be heard as a crackle.
+    static constexpr float lowestGainDb = -18.0f;
+    float getGainDb() const    { return gainDb; }
+    float getGain() const      { return Decibels::decibelsToGain (gainDb.load()); }
+    void setGainDb (float db)  { gainDb = jlimit (lowestGainDb, 0.0f, db); }
+
     // For the picture: is a speaker (or the sub, index numSpeakers) fed, and its peak since the last call.
     bool hasSpeaker (int s) const { return (s == numSpeakers ? lfeChannel : speakerChannel[(size_t) s]) >= 0; }
-    float takeLevel (int s)       { return levels[(size_t) s].exchange (0.0f); }
+    float takeLevel (int s)       { return levels[(size_t) s].exchange (0.0f) * getGain(); }
 
     // Loads a room (on the message thread; the audio keeps running and switches when it is ready).
     bool setRoom (const String& id)
@@ -306,6 +315,8 @@ public:
         scratch.setSize (2, jmax (1, maxBlock));
         sum.setSize (2, jmax (1, maxBlock));
         limiterGain = 1.0f;
+        gain.reset (sampleRate, 0.03);
+        gain.setCurrentAndTargetValue (getGain());
         limiterRelease = (float) std::exp (-1.0 / (0.1 * sampleRate));
         updateChannelMap();
     }
@@ -350,11 +361,13 @@ public:
         if (hasLfe)
             if (const float peak = buffer.getMagnitude (lfeChannel, 0, n); peak > levels[numSpeakers].load())
                 levels[numSpeakers] = peak;
+        gain.setTargetValue (getGain());
         for (int i = 0; i < n; ++i)
         {
+            const float level = mixGain * gain.getNextValue();
             const float bass = lfeIn != nullptr ? lfe.processSample (lfeIn[i]) : 0.0f;
-            float l = (left[i] + bass) * mixGain;
-            float r = (right[i] + bass) * mixGain;
+            float l = (left[i] + bass) * level;
+            float r = (right[i] + bass) * level;
             const float peak = jmax (std::abs (l), std::abs (r));
             const float target = peak > ceiling ? ceiling / peak : 1.0f;
             limiterGain = target < limiterGain ? target : target + (limiterGain - target) * limiterRelease;
@@ -386,6 +399,8 @@ public:
     {
         ValueTree state ("HeadphoneSurround");
         state.setProperty ("room", room, nullptr);
+        if (gainDb.load() != 0.0f)
+            state.setProperty ("gain", gainDb.load(), nullptr);
         MemoryOutputStream out (dest, false);
         state.writeToStream (out);
     }
@@ -395,6 +410,7 @@ public:
         const auto state = ValueTree::readFromData (data, (size_t) size);
         if (state.hasType ("HeadphoneSurround"))
         {
+            setGainDb ((float) state.getProperty ("gain", 0.0f));
             const String wanted = state.getProperty ("room", defaultRoom);
             if (! setRoom (wanted))
             {
@@ -442,6 +458,8 @@ private:
     dsp::IIR::Filter<float> lfe;
     AudioBuffer<float> scratch, sum;
     float limiterGain = 1.0f, limiterRelease = 0.9998f;
+    std::atomic<float> gainDb { 0.0f };
+    SmoothedValue<float> gain { 1.0f };
     String room, roomError;
 };
 
@@ -483,9 +501,43 @@ inline SurroundEditor::SurroundEditor (Surround& p) : AudioProcessorEditor (p), 
                               });
     };
 
+    // Before the limiter: a loud room that crackles with a hard kick is turned down here. Stays as it is when another
+    // room is chosen.
+    for (auto* l : { &gainTitle, &gainValue })
+    {
+        addAndMakeVisible (l);
+        l->setFont (ui::font (14.0f));
+        l->setBorderSize ({ 0, 0, 0, 0 });
+        l->setInterceptsMouseClicks (false, false);
+    }
+    gainTitle.setColour (Label::textColourId, ui::secondary);
+    gainValue.setColour (Label::textColourId, ui::label);
+    gainValue.setJustificationType (Justification::centredRight);
+    addAndMakeVisible (gainSlider);
+    gainSlider.setTitle ("Gain");
+    gainSlider.setTooltip ("Turn this down if a loud room crackles. Double-click: 0 dB.");
+    gainSlider.setRange (Surround::lowestGainDb, 0.0, 0.5);
+    gainSlider.setDoubleClickReturnValue (true, 0.0);
+    gainSlider.setColour (Slider::trackColourId, ui::accent.withAlpha (0.7f));
+    gainSlider.setColour (Slider::backgroundColourId, ui::field);
+    gainSlider.setValue (surround.getGainDb(), dontSendNotification);
+    gainSlider.onValueChange = [this]
+    {
+        surround.setGainDb ((float) gainSlider.getValue());
+        surround.updateHostDisplay();
+        showGain();
+    };
+
     setSize (820, 600);
     refresh();
+    showGain();
     startTimerHz (30);
+}
+
+inline void SurroundEditor::showGain()
+{
+    const auto db = (double) surround.getGainDb();
+    gainValue.setText (db == 0.0 ? String ("0 dB") : String (db, 1) + " dB", dontSendNotification);
 }
 
 inline void SurroundEditor::refresh()
@@ -631,6 +683,11 @@ inline void SurroundEditor::resized()
 {
     auto r = getLocalBounds().removeFromRight (listWidth).reduced (0, 22).withTrimmedRight (22);
     importButton.setBounds (r.removeFromBottom (32));
+    r.removeFromBottom (14);
+    gainSlider.setBounds (r.removeFromBottom (26).expanded (6, 0));
+    auto words = r.removeFromBottom (20);
+    gainValue.setBounds (words.removeFromRight (80));
+    gainTitle.setBounds (words);
     r.removeFromBottom (12);
     roomList.setBounds (r);
 }
