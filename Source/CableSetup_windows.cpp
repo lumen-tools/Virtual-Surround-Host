@@ -113,8 +113,15 @@ bool cablesetup::set (const std::string& name, int speakers)
             PropVariantInit (&value);
             value.vt = VT_UI4;
             value.ulVal = mask;
+            PROPVARIANT before;
+            PropVariantInit (&before);
+            const bool known = SUCCEEDED (policy->GetPropertyValue (id.c_str(), speakersKey, &before)) && before.vt == VT_UI4;
             policy->SetPropertyValue (id.c_str(), speakersKey, &value);
             ok = SUCCEEDED (policy->SetDeviceFormat (id.c_str(), &device.Format, &mix.Format));
+            // A device that cannot do it keeps the speakers it had.
+            if (! ok && known)
+                policy->SetPropertyValue (id.c_str(), speakersKey, &before);
+            PropVariantClear (&before);
         }
     }
     if (SUCCEEDED (init))

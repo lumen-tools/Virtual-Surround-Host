@@ -3513,7 +3513,7 @@ private:
             if (! own)      // no volume of its own: never at full volume while that turns out
                 volumeTargetFailingSince = jmax ((uint32) 1, Time::getMillisecondCounter() - 3000);
             const auto kept = (float) settings->getDoubleValue ("outputVolume " + volumeTarget, -1.0);
-            const float start = vsh::startVolume (src.scalar, own ? dst.scalar : -1.0f, kept);
+            const float start = startedVolume = vsh::startVolume (src.scalar, own ? dst.scalar : -1.0f, kept);
             if (std::abs (start - src.scalar) > 0.005f && volumeControl.writeSource (start, own ? dst.muted : src.muted))
             {
                 volumeHoldTicks = 5;
@@ -3526,7 +3526,7 @@ private:
             return;
         }
 
-        if (const auto key = "outputVolume " + volumeTarget; std::abs (settings->getDoubleValue (key, -1.0) - src.scalar) > 0.002)
+        if (const auto key = "outputVolume " + volumeTarget; vsh::worthKeeping (src.scalar, startedVolume, (float) settings->getDoubleValue (key, -1.0)))
             settings->setValue (key, src.scalar);
 
         // At every check (10 times a second) the headphones are set to the system volume - writing
@@ -4110,6 +4110,32 @@ private:
         }
         AudioDeviceManager::AudioDeviceSetup setup;
         deviceManager.getAudioDeviceSetup (setup);
+       #if JUCE_WINDOWS
+        // The headphones play in stereo: a device that is set up for 5.1 or 7.1 (by Sidebar, for example) is set back
+        // to two channels. Once for each choice; not if another pair of outputs is used.
+        if (deviceManager.getCurrentAudioDeviceType() == vsh::DirectAudioType::name && ! vsh::DirectAudioType::isAsioName (setup.outputDeviceName)
+            && setup.outputDeviceName != stereoSetFor)
+        {
+            stereoSetFor = setup.outputDeviceName;
+            const int speakers = speakersetup::of (setup.outputDeviceName.toStdString());
+            if ((speakers == 6 || speakers == 8) && setup.outputChannels.getHighestBit() < 2)
+            {
+                settingUpCable = true;
+                deviceManager.closeAudioDevice();
+                cablesetup::set (setup.outputDeviceName.toStdString(), 2);
+                Timer::callAfterDelay (600, [safe = SafePointer<MainComponent> (this)]
+                {
+                    if (safe == nullptr)
+                        return;
+                    safe->settingUpCable = false;
+                    safe->deviceManager.restartLastAudioDevice();
+                    safe->detectedSpeakers = -1;
+                    safe->updateInputFormat();
+                });
+                return;
+            }
+        }
+       #endif
         int found = 0;
         if (deviceManager.getCurrentAudioDeviceType() == vsh::DirectAudioType::name)
         {
@@ -4917,6 +4943,8 @@ private:
     bool volumeNeedsSync = true, volumeTargetWritable = true, volumeSourceIsLoopback = false;
     uint32 volumeTargetFailingSince = 0; // when setting the headphones' volume began to fail (0: it works)
     int volumeSyncTries = 0;
+    String stereoSetFor;         // see updateInputFormat
+    float startedVolume = -1.0f; // see vsh::worthKeeping
     int volumeHoldTicks = 0;
     bool formatRefused = false, settingUpCable = false;     // see chooseFormat
     int detectedSpeakers = 0; // the input format read from the recorded device, 0: chosen by hand
