@@ -121,6 +121,3 @@ bool cablesetup::set (const std::string& name, int speakers)
         CoUninitialize();
     return ok;
 }
-
-// Only macOS needs it.
-bool cablesetup::repair (const std::string&) { return false; }
