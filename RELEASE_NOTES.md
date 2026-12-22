@@ -1,3 +1,3 @@
-## What's new in 3.5.3
+## What's new in 3.5.4
 
-- **Channels:** *Standard* now reads 1 to 8 on Windows, too.
+- **Every output keeps its own volume.** Choosing another output no longer gives it the volume of the one before. An ASIO output used for the first time starts quietly.

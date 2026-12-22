@@ -14,6 +14,7 @@
 #include "SpeakerSetup.h"
 #include "DeviceNames.h"
 #include "CableSetup.h"
+#include "OutputVolume.h"
 #include "TrayMenu.h"
 #include "SaveStates.h"
 #include "NativeClip.h"
@@ -1563,14 +1564,11 @@ public:
         volumeFollowButton.setTooltip ("The system volume (keys, slider) changes "
                                        "the virtual device you play into. With this on, Virtual Surround Host passes it on to "
                                        "the output device (your headphones), so you don't have to change the headphones' "
-                                       "volume in the sound settings. At start the headphones take the system volume. When you "
-                                       "switch this on, the system volume first takes over the headphones' current volume, "
-                                       "so nothing gets louder.");
+                                       "volume in the sound settings. Every output keeps its own volume: when you choose another one, "
+                                       "the system volume takes over the volume of that output, so nothing gets loud.");
         volumeFollowButton.onClick = [this]
         {
             settings->setValue ("volumeKeysFollow", volumeFollowButton.getToggleState());
-            // Switched on by hand: the system volume first takes over the headphones' volume.
-            volumeTakeOverHeadphones = volumeFollowButton.getToggleState();
             updateVolumeDevices();
         };
         volumeTimer.callback = [this] { followSystemVolume(); };
@@ -3477,6 +3475,10 @@ private:
             volumeTarget = target;
             volumeControl.setDevices (source.toStdString(), target.toStdString());
             volumeNeedsSync = true;
+            volumeSyncTries = 0;
+            volumeHoldTicks = 0;
+            if (source.isNotEmpty() && target.isNotEmpty())
+                engine.setVolumeGains (1.0f, 0.0f);     // silent until the volume of this output is known
         }
         if (source.isEmpty() || target.isEmpty())
             engine.setVolumeGains (1.0f, 1.0f);
@@ -3490,7 +3492,8 @@ private:
         sysvol::Volume src;
         if (! volumeControl.readSource (src))
         {
-            engine.setVolumeGains (1.0f, 1.0f);
+            // The cable tells no volume: an ASIO output stays quiet rather than at full volume.
+            engine.setVolumeGains (1.0f, vsh::DirectAudioType::isAsioName (volumeTarget) ? 0.1f : 1.0f);
             volumeNeedsSync = true;
             return;
         }
@@ -3499,18 +3502,22 @@ private:
 
         if (volumeNeedsSync)
         {
+            // Every output has its own volume, see OutputVolume.h: the cable takes it over before anything is passed
+            // on, so another output (or switching this on) never makes anything loud. The system may report the new
+            // volume a moment later, so nothing is passed on for a moment.
+            sysvol::Volume dst;
+            const bool own = ! vsh::DirectAudioType::isAsioName (volumeTarget) && volumeControl.readTarget (dst);
+            if (! own && ! vsh::DirectAudioType::isAsioName (volumeTarget) && ++volumeSyncTries < 10)
+                return;     // not ready yet right after it was opened
             volumeNeedsSync = false;
-            if (std::exchange (volumeTakeOverHeadphones, false))
+            if (! own)      // no volume of its own: never at full volume while that turns out
+                volumeTargetFailingSince = jmax ((uint32) 1, Time::getMillisecondCounter() - 3000);
+            const auto kept = (float) settings->getDoubleValue ("outputVolume " + volumeTarget, -1.0);
+            const float start = vsh::startVolume (src.scalar, own ? dst.scalar : -1.0f, kept);
+            if (std::abs (start - src.scalar) > 0.005f && volumeControl.writeSource (start, own ? dst.muted : src.muted))
             {
-                // Switched on by hand: start from the headphones' current volume, so switching on
-                // never makes anything louder. The system may report the new volume a moment
-                // later, so nothing is passed on for half a second.
-                sysvol::Volume dst;
-                if (volumeControl.readTarget (dst) && volumeControl.writeSource (dst.scalar, dst.muted))
-                {
-                    volumeHoldTicks = 5;
-                    return;
-                }
+                volumeHoldTicks = 5;
+                return;
             }
         }
         if (volumeHoldTicks > 0)
@@ -3518,6 +3525,9 @@ private:
             --volumeHoldTicks;
             return;
         }
+
+        if (const auto key = "outputVolume " + volumeTarget; std::abs (settings->getDoubleValue (key, -1.0) - src.scalar) > 0.002)
+            settings->setValue (key, src.scalar);
 
         // At every check (10 times a second) the headphones are set to the system volume - writing
         // only changes something if it differs. So the volume is right from the start even if the
@@ -4906,7 +4916,7 @@ private:
     String volumeSource, volumeTarget;
     bool volumeNeedsSync = true, volumeTargetWritable = true, volumeSourceIsLoopback = false;
     uint32 volumeTargetFailingSince = 0; // when setting the headphones' volume began to fail (0: it works)
-    bool volumeTakeOverHeadphones = false; // set when the switch is turned on by hand
+    int volumeSyncTries = 0;
     int volumeHoldTicks = 0;
     bool formatRefused = false, settingUpCable = false;     // see chooseFormat
     int detectedSpeakers = 0; // the input format read from the recorded device, 0: chosen by hand
