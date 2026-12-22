@@ -748,6 +748,9 @@ private:
 //==============================================================================
 // Apple-style palette (dark appearance).
 // Twelve input level meters (green, yellow, red), fed with peak values from the audio thread.
+// The list of formats: Auto, then what is played at most.
+static const char* const formatNames[] { "Auto", "Stereo", "5.1", "7.1", "7.1.4" };
+
 class LevelMeters : public Component, private Timer
 {
 public:
@@ -1036,13 +1039,17 @@ public:
             inputMap[(size_t) pluginChannel] = deviceChannel;
     }
 
-    // An extra device channel mixed in at -3 dB (-1 = none), e.g. the 7.1 rear channels into the
-    // surround channels when a plugin only accepts 5.1.
-    void setFoldSource (int pluginChannel, int deviceChannel)
+    // Extra device channels mixed in at -3 dB (-1 = none), when fewer channels are played than come in:
+    // e.g. the 7.1 rear channels into the surround channels of 5.1.
+    static constexpr int maxFolds = 3;
+    void setFoldSources (int pluginChannel, std::array<int, maxFolds> deviceChannels)
     {
         if (isPositiveAndBelow (pluginChannel, maxChannels))
-            foldMap[(size_t) pluginChannel] = deviceChannel;
+            for (size_t i = 0; i < maxFolds; ++i)
+                foldMap[(size_t) pluginChannel * maxFolds + i] = deviceChannels[i];
     }
+    // Turned down when everything is mixed into two channels, so the sum does not clip.
+    void setFoldGain (float gain) { foldGain = gain; }
 
     void audioDeviceAboutToStart (AudioIODevice* device) override
     {
@@ -1111,9 +1118,11 @@ public:
             else
                 block.clear (ch, 0, numSamples);
 
-            const int fold = ch < maxChannels ? foldMap[(size_t) ch].load() : -1;
-            if (isPositiveAndBelow (fold, numInputs) && ch < pluginIns && inputs[fold] != nullptr)
-                FloatVectorOperations::addWithMultiply (block.getWritePointer (ch), inputs[fold], 0.7071f, numSamples);
+            for (size_t i = 0; i < maxFolds && ch < jmin ((int) maxChannels, pluginIns); ++i)
+                if (const int fold = foldMap[(size_t) ch * maxFolds + i]; isPositiveAndBelow (fold, numInputs) && inputs[fold] != nullptr)
+                    FloatVectorOperations::addWithMultiply (block.getWritePointer (ch), inputs[fold], 0.7071f, numSamples);
+            if (const float gain = foldGain; gain != 1.0f)
+                block.applyGain (ch, 0, numSamples, gain);
 
             if (inputMuted)
                 block.clear (ch, 0, numSamples);
@@ -1254,8 +1263,9 @@ private:
     {
         FoldMap() { for (auto& c : channels) c = -1; }
         std::atomic<int>& operator[] (size_t i) { return channels[i]; }
-        std::array<std::atomic<int>, maxChannels> channels;
+        std::array<std::atomic<int>, maxChannels * maxFolds> channels;
     } foldMap;
+    std::atomic<float> foldGain { 1.0f };
     AudioBuffer<float> buffer;
     MidiBuffer midi;
     double sampleRate = 48000.0;
@@ -1489,12 +1499,19 @@ public:
 
         // (layoutLabel drawn by the sidebar)
         sidebar.addAndMakeVisible (layoutBox);
-        int id = 1;
-        for (auto& l : inputLayouts())
-            layoutBox.addItem (l.name, id++);
-        layoutBox.setSelectedItemIndex (jlimit (0, layoutBox.getNumItems() - 1, settings->getIntValue ("layout", 0)),
-                                        dontSendNotification);
-        layoutBox.onChange = [this] { settings->setValue ("layout", layoutBox.getSelectedItemIndex()); applyLayout(); };
+        // What is played. Auto: what the cable is set up for. Less than that is mixed down.
+        layoutBox.setTooltip ("Auto plays what your cable is set up for. Choose less to have it mixed down.");
+        for (int i = 0; i <= 4; ++i)
+            layoutBox.addItem (formatNames[i], i + 1);
+        layoutBox.setSelectedId (formatChoice() + 1, dontSendNotification);
+        layoutBox.onChange = [this]
+        {
+            if (layoutBox.getSelectedId() == 0)
+                return;
+            settings->setValue ("formatChoice", layoutBox.getSelectedId() - 1);
+            applyLayout();
+            resized();
+        };
 
         sidebar.addAndMakeVisible (speakerSimButton);
         speakerSimButton.getProperties().set ("switch", true);
@@ -1756,8 +1773,8 @@ public:
     {
         PropertySet s;
         s.addAllPropertiesFrom (*settings);
-        // (the format chosen by hand; one that is read from the cable is no setting)
-        s.setValue ("layout", jlimit (0, layoutBox.getNumItems() - 1, settings->getIntValue ("layout", 0)));
+        s.setValue ("formatChoice", formatChoice());
+        s.setValue ("layout", jlimit (0, 3, settings->getIntValue ("layout", 0)));
         s.setValue ("speakerSim", speakerSimButton.getToggleState());
         s.setValue ("autoeqEnabled", autoEqButton.getToggleState());
         s.setValue ("volumeKeysFollow", volumeFollowButton.getToggleState());
@@ -1875,7 +1892,7 @@ public:
     static String settingLabel (const String& key)
     {
         static const std::map<String, String> labels {
-            { "layout", "Input" }, { "inputMap", "Channels" }, { "speakerSim", "Speaker simulation" },
+            { "formatChoice", "Format" }, { "layout", "Input" }, { "inputMap", "Channels" }, { "speakerSim", "Speaker simulation" },
             { "autoeqEnabled", "Headphone correction" }, { "eq.name", "Headphone correction" },
             { "eq.text", "Headphone correction" }, { "volumeKeysFollow", "Volume keys control output" },
             { "headTracking", "Head tracking" }, { "oscPort", "OSC port" }, { "headIndicator", "Head indicator" },
@@ -2312,17 +2329,21 @@ public:
             audioButton.setBounds (r.removeFromRight (130));
             text (line (20), shownInput.isNotEmpty() ? shownInput : String ("No device chosen"), false, true);
             y += 8;
-            layoutBox.setVisible (detectedSpeakers == 0);
-            if (detectedSpeakers == 0)
-                layoutBox.setBounds (line (30));
-            else
+            layoutBox.setBounds (line (30));
             {
-                auto f = line (24);
-                const String name = layoutBox.getText().upToFirstOccurrenceOf (" (", false, false);
-                const int w = 14 + (int) GlyphArrangement::getStringWidth (ui::font (14.5f), name);
-                text (f.removeFromLeft (w), name, false);
-                text (f, "set in your audio device", false, true);
+                // "Auto (7.1)": shows what is played right now.
+                const auto now = inputLayouts()[(size_t) activeInputLayout()].name;
+                const auto automatic = "Auto (" + String (now).upToFirstOccurrenceOf (" (", false, false) + ")";
+                const auto title = formatChoice() == 0 ? automatic : String ("Auto");
+                if (layoutBox.getItemText (0) != title)
+                {
+                    layoutBox.changeItemText (1, title);
+                    layoutBox.setSelectedId (0, dontSendNotification);
+                    layoutBox.setSelectedId (formatChoice() + 1, dontSendNotification);
+                }
             }
+            if (const auto hint = mixHint(); hint.isNotEmpty())
+                text (line (24), hint, false, true);
             channelsButton.setBounds (line (30));
             y += 6;
             meters.names = pluginChannelNames();
@@ -2745,7 +2766,7 @@ private:
         deviceManager.removeAudioCallback (&engine);
         engine.setPlugin (nullptr);
         pluginGestures = 0;
-        foldRearIntoSurround = false;
+        playedChannels = inputLayouts()[(size_t) activeInputLayout()].set.size();
         activeLayoutBase = {};
         applyFold();
         if (editor != nullptr)
@@ -2927,14 +2948,13 @@ private:
     void setPluginLayout()
     {
         auto layouts = inputLayouts();
-        const int wanted = jlimit (0, (int) layouts.size() - 1, layoutBox.getSelectedItemIndex());
+        const int wanted = activeInputLayout();
         const int wantedChannels = layouts[(size_t) wanted].set.size();
-        foldRearIntoSurround = false;
+        playedChannels = 0;
 
         auto accept = [&] (int i)
         {
-            // A 7.1 source into a plugin that only takes 5.1: optionally mix the rear pair in.
-            foldRearIntoSurround = wantedChannels == 8 && layouts[(size_t) i].set.size() == 6;
+            playedChannels = layouts[(size_t) i].set.size();
             activeLayoutBase = layouts[(size_t) i].name;
             applyFold();
             updateDownmix();
@@ -2972,18 +2992,61 @@ private:
         updateDownmix();
     }
 
-    // Feeds the rear pair of a 7.1 source into the surround pair of a 5.1-only plugin.
-    // 7.1 into a plugin that only takes 5.1: the rear pair is mixed into the surround pair, so nothing is lost.
+    // Which of inputLayouts() (7.1, 7.1.4, 5.1, stereo) the user chose; -1: Auto.
+    int formatChoice() const { return jlimit (0, 4, settings->getIntValue ("formatChoice", 0)); }
+    int chosenLayout() const
+    {
+        static constexpr int layoutOf[] { -1, 3, 2, 0, 1 }; // Auto, stereo, 5.1, 7.1, 7.1.4
+        return layoutOf[formatChoice()];
+    }
+    static int layoutForSpeakers (int n) { return n == 8 ? 0 : n == 12 ? 1 : n == 6 ? 2 : n == 2 ? 3 : -1; }
+
+    // The layout that is played: the chosen one, but never more than what comes in. If the device does
+    // not tell what it is set up for, the choice says it (Auto: the format of older save states, or 7.1).
+    int activeInputLayout() const
+    {
+        const int chosen = chosenLayout(), detected = layoutForSpeakers (detectedSpeakers);
+        const auto layouts = inputLayouts();
+        if (detected < 0)
+            return chosen >= 0 ? chosen : jlimit (0, (int) layouts.size() - 1, settings->getIntValue ("layout", 0));
+        return chosen >= 0 && layouts[(size_t) chosen].set.size() < detectedSpeakers ? chosen : detected;
+    }
+
+    // Channels that come in: as the device says, else as chosen.
+    int incomingChannels() const { return detectedSpeakers > 0 ? detectedSpeakers : inputLayouts()[(size_t) activeInputLayout()].set.size(); }
+
+    String mixHint() const
+    {
+        const int in = incomingChannels();
+        if (playedChannels == 0 || playedChannels >= in || (playedChannels != 6 && playedChannels != 2))
+            return {};
+        return String (in == 6 ? "5.1" : in == 12 ? "7.1.4" : "7.1") + " comes in, mixed into " + (playedChannels == 6 ? "5.1" : "stereo");
+    }
+
+    // Fewer channels are played than come in (chosen, or the plugin takes no more): the others are mixed
+    // in, so nothing gets lost.
     void applyFold()
     {
         for (int ch = 0; ch < HostEngine::maxChannels; ++ch)
-            engine.setFoldSource (ch, -1);
-        if (activeLayoutBase.isNotEmpty())
-            activeLayout = foldRearIntoSurround ? String ("5.1 (7.1 rear mixed in)") : activeLayoutBase;
-        if (foldRearIntoSurround)
+            engine.setFoldSources (ch, { -1, -1, -1 });
+        const int in = incomingChannels();
+        const auto from = [this, in] (int ch) { return ch < in ? effectiveSource (ch) : -1; };
+        const bool toStereo = playedChannels == 2 && in >= 6;
+        if (toStereo)
         {
-            engine.setFoldSource (4, sourceFor (6));
-            engine.setFoldSource (5, sourceFor (7));
+            engine.setFoldSources (0, { from (2), from (4), from (6) });
+            engine.setFoldSources (1, { from (2), from (5), from (7) });
+        }
+        else if (playedChannels == 6 && in >= 8)
+        {
+            engine.setFoldSources (4, { from (6), -1, -1 });
+            engine.setFoldSources (5, { from (7), -1, -1 });
+        }
+        engine.setFoldGain (toStereo ? 0.5f : 1.0f);
+        if (activeLayoutBase.isNotEmpty())
+        {
+            const auto hint = mixHint();
+            activeLayout = hint.isNotEmpty() ? (playedChannels == 6 ? String ("5.1") : String ("Stereo")) + " (mixed)" : activeLayoutBase;
         }
     }
 
@@ -3039,10 +3102,16 @@ private:
     void applyLayout()
     {
         deviceManager.removeAudioCallback (&engine);
+        for (int ch = 0; ch < HostEngine::maxChannels; ++ch)
+            engine.setInputSource (ch, effectiveSource (ch));
         if (plugin != nullptr)
             setPluginLayout();
         else
+        {
+            playedChannels = inputLayouts()[(size_t) activeInputLayout()].set.size();
+            applyFold();
             updateDownmix();
+        }
         deviceManager.addAudioCallback (&engine);
     }
 
@@ -3898,7 +3967,7 @@ private:
     }
 
     // The input format follows the speaker setup of the recorded device (e.g. Hi-Fi Cable, BlackHole).
-    // Only if that is not known, it is chosen in VSH.
+    // The list in VSH decides how much of it is played.
     void updateInputFormat()
     {
         auto* device = deviceManager.getCurrentAudioDevice();
@@ -3917,17 +3986,12 @@ private:
             if (name.isNotEmpty())
                 found = speakersetup::of (name.toStdString());
         }
-        // Position in inputLayouts(): 7.1, 7.1.4, 5.1, stereo.
-        const int index = found == 8 ? 0 : found == 12 ? 1 : found == 6 ? 2 : found == 2 ? 3 : -1;
-        if (index < 0)
+        if (layoutForSpeakers (found) < 0)
             found = 0;
         if (found == detectedSpeakers)
             return;
         detectedSpeakers = found;
 
-        const int wanted = index >= 0 ? index : jlimit (0, layoutBox.getNumItems() - 1, settings->getIntValue ("layout", 0));
-        for (int ch = 0; ch < HostEngine::maxChannels; ++ch)
-            engine.setInputSource (ch, effectiveSource (ch));
         // All channels of the format have to be recorded (after 5.1, the last two of 7.1 were off).
         if (found > 0 && setup.inputChannels.countNumberOfSetBits() < found && device->getInputChannelNames().size() >= found)
         {
@@ -3935,11 +3999,7 @@ private:
             setup.inputChannels.setRange (0, found, true);
             deviceManager.setAudioDeviceSetup (setup, true);
         }
-        if (wanted != layoutBox.getSelectedItemIndex())
-        {
-            layoutBox.setSelectedItemIndex (wanted, dontSendNotification);
-            applyLayout();
-        }
+        applyLayout();
         resized();
     }
 
@@ -4000,7 +4060,7 @@ private:
         if (plugin != nullptr && plugin->getBusCount (true) > 0)
             layout = plugin->getBus (true, 0)->getCurrentLayout();
         else
-            layout = inputLayouts()[(size_t) jlimit (0, (int) inputLayouts().size() - 1, layoutBox.getSelectedItemIndex())].set;
+            layout = inputLayouts()[(size_t) activeInputLayout()].set;
         for (int i = 0; i < layout.size(); ++i)
             names.add (AudioChannelSet::getAbbreviatedChannelTypeName (layout.getTypeOfChannel (i)));
         return names;
@@ -4688,7 +4748,7 @@ private:
     std::unique_ptr<FileChooser> chooser;
     std::vector<PluginEntry> installedPlugins;
     AudioProcessor::BusesLayout pluginDefaultLayout;
-    bool foldRearIntoSurround = false; // a 7.1 source feeds a plugin that only takes 5.1
+    int playedChannels = 0;            // channels the plugin (or the downmix) gets; fewer than come in: mixed (applyFold)
     String activeLayoutBase;
     ToggleButton reconnectButton, startSoundButton, volumeFollowButton;
     bool deviceStoppedUnexpectedly = false;

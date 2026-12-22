@@ -120,8 +120,7 @@ The app is not commercially code-signed, so the system warns once:
    - Input: **Hi-Fi Cable Input (VB-Audio Hi-Fi Cable) [Loopback]**
    - Active input channels: all four pairs, **IN 0 + 1** to **IN 6 + 7**
    - Buffer size e.g. 256
-3. VSH reads the format (7.1, 5.1 or stereo) from the device – what you chose under **Configure**.
-   A list to choose it by hand only appears if the device does not tell.
+3. Leave the format on **Auto**: VSH plays what you chose under **Configure** (7.1, 5.1 or stereo).
 4. Check that **Channels** shows *Standard* – this is the default (on Windows it puts the side
    surrounds before the rear ones, as plugins expect them); otherwise click **Channels** →
    **Standard**.
@@ -155,7 +154,7 @@ Then continue with [Head tracking](#head-tracking-optional).
 **3. Virtual Surround Host**
 1. **Audio settings...**: type **ASIO**, device **FlexASIO**, sample rate as your headphones,
    buffer size e.g. 256. Enable the inputs **IN 0 – IN 7**.
-2. Set **Input** to **7.1 (8 channels)** and check that **Channels** shows *Standard*
+2. Set the format to **7.1** and check that **Channels** shows *Standard*
    (the default; otherwise **Channels** → **Standard**).
 3. Optional: turn on **FlexASIO start sound** (see [below](#flexasio-start-sound-windows)), so you
    don't have to start playback before opening the app.
@@ -187,7 +186,7 @@ attempts fail one after another – turn it off when you use FlexASIO.
    - Input: **BlackHole 16ch**
    - **8 inputs** active
    - Buffer size e.g. 128 or 256
-4. VSH reads the format (7.1) from BlackHole. **Channels** stays on *Standard*.
+4. Leave the format on **Auto**: VSH reads it (7.1) from BlackHole. **Channels** stays on *Standard*.
 
 <details>
 <summary><b>Alternative: aggregate device</b> (the setup required up to version 2.0.x – still works)</summary>
@@ -196,7 +195,7 @@ attempts fail one after another – turn it off when you use FlexASIO.
    **on**) and your headphones (drift correction off). Use the headphones as **clock source**.
 2. **Audio settings...**: type **CoreAudio**, input = the **aggregate device**, output = **your
    headphones**, sample rate as your headphones, buffer size e.g. 128. Enable **8 inputs**.
-3. Set **Input** to **7.1 (8 channels)**.
+3. Set the format to **7.1**.
 
 </details>
 
