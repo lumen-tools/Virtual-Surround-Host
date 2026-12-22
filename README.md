@@ -265,7 +265,7 @@ channels instead of dropping them.
 **Output.**
 - **Speaker simulation** – off: you hear the input without the plugin (downmixed to stereo), handy
   for A/B comparisons.
-- **Headphone correction** – one per save state; **Edit...** opens the correction window:
+- **Headphone correction** – one per save state; **Choose...** opens the correction window:
   search the AutoEq database (*Find in database...*, recommended measurement per headphone,
   *Show all measurements* for every source) or **import** an *EqualizerAPO ParametricEq* file
   from [autoeq.app](https://autoeq.app). Don't combine it with a correction inside the plugin
