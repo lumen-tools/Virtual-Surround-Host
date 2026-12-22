@@ -1634,17 +1634,6 @@ public:
         };
        #endif
 
-        sidebar.addAndMakeVisible (foldButton);
-        foldButton.getProperties().set ("switch", true);
-        foldButton.setToggleState (settings->getBoolValue ("mixRearInto51", false), dontSendNotification);
-        foldButton.setTooltip ("When a plugin only accepts 5.1: mix the 7.1 rear channels into the surround channels "
-                               "instead of leaving them out.");
-        foldButton.onClick = [this]
-        {
-            settings->setValue ("mixRearInto51", foldButton.getToggleState());
-            applyFold();
-        };
-
         sidebar.addAndMakeVisible (indicatorButton);
         indicatorButton.getProperties().set ("switch", true);
         indicatorButton.setToggleState (settings->getBoolValue ("headIndicator", false), dontSendNotification);
@@ -1776,7 +1765,7 @@ public:
        #if JUCE_WINDOWS
         s.setValue ("flexAsioStartSound", startSoundButton.getToggleState());
        #endif
-        s.setValue ("mixRearInto51", foldButton.getToggleState());
+        s.removeValue ("mixRearInto51"); // an option until 3.3, now always on
         s.setValue ("headIndicator", indicatorButton.getToggleState());
         s.setValue ("headTracking", trackingButton.getToggleState());
         s.setValue ("oscPort", settings->getIntValue ("oscPort", defaultOscPort));
@@ -1891,7 +1880,7 @@ public:
             { "eq.text", "Headphone correction" }, { "volumeKeysFollow", "Volume keys control output" },
             { "headTracking", "Head tracking" }, { "oscPort", "OSC port" }, { "headIndicator", "Head indicator" },
             { "autoReconnect", "Auto-reconnect audio device" }, { "flexAsioStartSound", "FlexASIO start sound" },
-            { "mixRearInto51", "Mix 7.1 rear into 5.1" }, { "pluginPath", "plugin" }, { "pluginName", "plugin" },
+            { "pluginPath", "plugin" }, { "pluginName", "plugin" },
             { "audioDevice", "audio device" } };
         if (auto it = labels.find (key); it != labels.end())
             return it->second;
@@ -2404,12 +2393,11 @@ public:
         moreButton.setBounds (pad, y, width - 2 * pad, rowH);
         y += rowH + 4;
         const bool more = moreButton.getToggleState();
-        for (auto* c : std::initializer_list<Component*> { &volumeFollowButton, &foldButton, &reconnectButton, &zoomBox, &startSoundButton, &trayButton, &autostartButton })
+        for (auto* c : std::initializer_list<Component*> { &volumeFollowButton, &reconnectButton, &zoomBox, &startSoundButton, &trayButton, &autostartButton })
             c->setVisible (more);
         if (more)
         {
             toggle ("Volume keys control output", volumeFollowButton);
-            toggle ("Mix 7.1 rear into 5.1", foldButton);
             toggle ("Auto-reconnect audio device", reconnectButton);
            #if JUCE_WINDOWS
             toggle ("FlexASIO start sound", startSoundButton);
@@ -2985,15 +2973,14 @@ private:
     }
 
     // Feeds the rear pair of a 7.1 source into the surround pair of a 5.1-only plugin.
+    // 7.1 into a plugin that only takes 5.1: the rear pair is mixed into the surround pair, so nothing is lost.
     void applyFold()
     {
         for (int ch = 0; ch < HostEngine::maxChannels; ++ch)
             engine.setFoldSource (ch, -1);
         if (activeLayoutBase.isNotEmpty())
-            activeLayout = ! foldRearIntoSurround ? activeLayoutBase
-                         : foldButton.getToggleState() ? String ("5.1 (7.1 rear mixed in)")
-                                                       : String ("5.1 (7.1 rear channels off)");
-        if (foldRearIntoSurround && foldButton.getToggleState())
+            activeLayout = foldRearIntoSurround ? String ("5.1 (7.1 rear mixed in)") : activeLayoutBase;
+        if (foldRearIntoSurround)
         {
             engine.setFoldSource (4, sourceFor (6));
             engine.setFoldSource (5, sourceFor (7));
@@ -4703,7 +4690,7 @@ private:
     AudioProcessor::BusesLayout pluginDefaultLayout;
     bool foldRearIntoSurround = false; // a 7.1 source feeds a plugin that only takes 5.1
     String activeLayoutBase;
-    ToggleButton foldButton, reconnectButton, startSoundButton, volumeFollowButton;
+    ToggleButton reconnectButton, startSoundButton, volumeFollowButton;
     bool deviceStoppedUnexpectedly = false;
     String waitingForDevice;      // wanted devices that are not connected (see updateWaitingForDevice)
     String routingSystemOutput, routingRecorded; // see updateRouting
@@ -4785,7 +4772,8 @@ private:
     std::array<ToggleButton, 3> invertButtons;
     PluginViewport viewport;
     ClippedHost pluginClip; // after pluginHolder: deleted first, so the holder is never left inside
-    TooltipWindow tooltips { this };
+    // A window of its own: inside this one, tooltips would lie behind the plugin (a native view).
+    TooltipWindow tooltips { nullptr };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
 };

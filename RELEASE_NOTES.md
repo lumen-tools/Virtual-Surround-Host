@@ -1,9 +1,11 @@
 ## What's new in 3.4.0
 
 - **A new window.** The side now follows the sound: **Sound in** → **Plugin** → **Headphones**, joined by a line. You see at a glance what is connected and where the sound stops.
-- **Simpler:** head tracking shows its settings only while it is on, and what you rarely need is under **More settings** (volume keys, auto-reconnect, plugin zoom, tray, start with the system ...). Nothing was removed.
+- **Simpler:** head tracking shows its settings only while it is on, and what you rarely need is under **More settings** (volume keys, auto-reconnect, plugin zoom, tray, start with the system ...). 
 - **Headphone Surround shows the room:** your place from above with all speakers; their waves light up with the sound of each channel. Rooms are chosen from a list next to it.
 - **The input format is read from your cable.** What you set up in Windows (*Configure*) or in Audio MIDI Setup (*Configure Speakers*) for Hi-Fi Cable or BlackHole is used by itself: 7.1, 5.1 or stereo. The list in VSH only appears if the device does not tell.
+- **7.1 in a plugin that only takes 5.1:** the rear channels are now always mixed into the surround channels, so nothing gets lost. The switch for it is gone.
+- **Fixed:** tooltips no longer disappear behind the plugin.
 - **Fixed:** with Hi-Fi Cable set to 5.1, the standard channel routing left the surround channels silent.
 - **Input levels** show only the channels that are used, with a peak line; a channel that clips turns red.
 - The same look on Windows and Mac, with its own typeface.

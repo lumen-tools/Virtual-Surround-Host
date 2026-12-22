@@ -260,8 +260,7 @@ stereo). *Channels* lets you route any device input to any plugin channel:
 rear surrounds the other way round (e.g. some older games). *Custom* is any other routing.
 [Live Meter](https://github.com/lumen-tools/Live-Meter) shows the routing below its bars while VSH
 runs (version 1.1.5 or newer). If a plugin only
-accepts 5.1, **Mix 7.1 rear into 5.1** mixes the two extra 7.1 channels into its surround
-channels instead of dropping them.
+accepts 5.1, the two extra 7.1 channels are mixed into its surround channels, so nothing gets lost.
 
 **Output.**
 - **Speaker simulation** – off: you hear the input without the plugin (downmixed to stereo), handy
