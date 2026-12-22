@@ -1,0 +1,41 @@
+name: Apple channel order
+on: { push: { branches: [apple-order] } }
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set +e
+          brew install --cask blackhole-16ch; brew install ffmpeg switchaudio-osx
+          sudo killall -9 coreaudiod; sleep 6
+          SwitchAudioSource -s "BlackHole 16ch"
+          clang++ -std=c++17 probe/layout.cpp Source/CableSetup_mac.cpp -framework CoreAudio -framework CoreFoundation -o layout
+          clang++ -std=c++17 probe/order.cpp -framework CoreAudio -framework CoreFoundation -o order
+          clang++ -fobjc-arc probe/avplay.mm -framework AVFoundation -framework Foundation -o avplay
+          make_file() { # name layout channels...
+            out=$1; layout=$2; shift 2; n=0; in=""; graph=""; pads=""
+            for c in "$@"; do in="$in -f lavfi -i sine=f=$([ $c = LFE ] && echo 60 || echo 440):d=1.0:r=48000"; graph="$graph[$n]volume=4,pan=$layout|$c=c0,apad=pad_dur=0.6[a$n];"; pads="$pads[a$n]"; n=$((n+1)); done
+            ffmpeg -y -loglevel error $in -filter_complex "$graph${pads}concat=n=$n:v=0:a=1" $EXTRA $out; ffprobe -v error -show_entries stream=codec_name,channel_layout -of csv=p=0 $out; }
+          EXTRA="" make_file t71.wav 7.1 FL FR FC LFE SL SR BL BR
+          EXTRA="-c:a pcm_s16le" make_file t71.mov 7.1 FL FR FC LFE SL SR BL BR
+          EXTRA="-c:a aac -b:a 640k" make_file t71.m4a 7.1 FL FR FC LFE SL SR BL BR
+          EXTRA="-c:a eac3 -b:a 640k" make_file t51.mp4 "5.1(side)" FL FR FC LFE SL SR
+          EXTRA="" make_file t2.wav stereo FL FR
+          ./layout 8
+          for f in t71.wav t71.mov t71.m4a t51.mp4 t2.wav; do
+            afplay $f & echo "ORDER afplay   $f:$(./order 15)"; wait
+            ./avplay $f 14 & echo "ORDER AVPlayer $f:$(./order 15)"; wait
+          done
+          for f in t71.wav t71.mov t51.mp4; do
+            (osascript -e "tell application \"QuickTime Player\"" -e "open POSIX file \"$PWD/$f\"" -e "delay 1" -e "play document 1" -e "end tell" & sleep 40; kill $! 2>/dev/null) & echo "ORDER QuickTime $f:$(./order 25)"; killall "QuickTime Player"; wait
+          done
+          N=0; say -o /tmp/x.aiff test
+          for w in "Left" "Right" "Center" "Subwoofer" "Side left" "Side right" "Rear left" "Rear right"; do say -v Samantha -o s$N.aiff "$w" || say -o s$N.aiff "$w"; N=$((N+1)); done
+          I=""; G=""; P=""; N=0; for c in FL FR FC LFE SL SR BL BR; do I="$I -i s$N.aiff"; G="$G[$N]aresample=48000,volume=1.5,pan=7.1|$c=c0,apad=pad_dur=0.8[a$N];"; P="$P[a$N]"; N=$((N+1)); done
+          ffmpeg -y -loglevel error $I -filter_complex "$G${P}concat=n=8:v=0:a=1" -c:a pcm_s16le "Speaker Test 7.1.wav"; ls -la *.wav
+          echo "B64BEGIN"; ffmpeg -loglevel error -i "Speaker Test 7.1.wav" -c:a flac -compression_level 12 v.flac; ls -l v.flac
+          true
+      - uses: actions/upload-artifact@v4
+        with: { name: speaker-test, path: "Speaker Test 7.1.wav" }
