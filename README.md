@@ -253,13 +253,13 @@ hangs during the scan is marked **(skipped by scan)** and can still be loaded by
 installing new plugins, choose **Rescan plugins** at the end of the list.
 Choose **(none - headphone correction only)** to use the app purely as a headphone EQ.
 
-**Input and channels.** *Input* sets how many channels the plugin receives (7.1, 7.1.4, 5.1 or
-stereo). *Channels* lets you route any device input to any plugin channel:
+**Input and channels.** The format list sets what is played: **Auto** (what your cable is
+set up for), **Stereo**, **5.1**, **7.1** or **7.1.4**. If more channels come in than are played, VSH mixes
+them in, so the cable can stay on 7.1. *Channels* lets you route any device input to any plugin channel:
 *Standard* is right for almost everything; *Side/Rear swapped* is for sources that send the side and
 rear surrounds the other way round (e.g. some older games). *Custom* is any other routing.
 [Live Meter](https://github.com/lumen-tools/Live-Meter) shows the routing below its bars while VSH
-runs (version 1.1.5 or newer). If a plugin only
-accepts 5.1, the two extra 7.1 channels are mixed into its surround channels, so nothing gets lost.
+runs (version 1.1.5 or newer). The same happens if a plugin accepts fewer channels.
 
 **Output.**
 - **Speaker simulation** – off: you hear the input without the plugin (downmixed to stereo), handy
