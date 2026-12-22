@@ -1,4 +1,8 @@
-## What's new in 3.5.1
+## What's new in 3.5.2
+
+- **Live Meter shows the output as well:** VSH tells it where the sound goes; Live Meter 1.2.0 shows it below the measured device.
+
+## Also new since 3.5.0 (from 3.5.1)
 
 - **Fixed: the * for unsaved changes** now always appears when you choose another room in Headphone Surround, and goes away when you choose the saved one again.
 

@@ -70,10 +70,10 @@ const char* const swappedRouting  = swapSideRear;
 // Readers treat a file older than a few seconds as "VSH is not running" (e.g. after a crash).
 inline File statusFile() { return states::userFolder (states::appName).getChildFile ("status.txt"); }
 
-inline void writeStatus (const String& routing, const String& device)
+inline void writeStatus (const String& routing, const String& device, const String& output)
 {
     const auto file = statusFile();
-    const auto text = "routing=" + routing + "\ndevice=" + device + "\n";
+    const auto text = "routing=" + routing + "\ndevice=" + device + "\n" + (output.isNotEmpty() ? "output=" + output + "\n" : String());
     if (file.existsAsFile() && file.loadFileAsString() == text)
         file.setLastModificationTime (Time::getCurrentTime()); // only the heartbeat
     else if (file.getParentDirectory().createDirectory())
@@ -4158,7 +4158,11 @@ private:
         if (recorded.endsWith (vsh::LoopbackDevice::suffix))
             recorded = recorded.dropLastCharacters ((int) strlen (vsh::LoopbackDevice::suffix));
        #endif
-        writeStatus (routingMode, recorded.trim());
+        // Where it plays to (nothing while the device is missing).
+        String output;
+        if (auto* device = deviceManager.getCurrentAudioDevice(); device != nullptr && dynamic_cast<vsh::PlaceholderDevice*> (device) == nullptr)
+            output = deviceManager.getAudioDeviceSetup().outputDeviceName.trim();
+        writeStatus (routingMode, recorded.trim(), output);
     }
 
     // Input channels of the plugin, or of the chosen input layout when no plugin is loaded.
