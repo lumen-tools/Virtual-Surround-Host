@@ -1,31 +1,18 @@
-name: Fill draft
+name: Tag draft
 on:
   push:
     branches: [mac-pools]
 permissions:
   contents: write
-  actions: read
 jobs:
-  fill:
+  tag:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { name: macos-26-intel, path: out, run-id: 51123345798, github-token: "${{ github.token }}" }
-      - uses: actions/download-artifact@v4
-        with: { name: VirtualSurroundHost-Windows, path: out, run-id: 51124173346, github-token: "${{ github.token }}" }
       - env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
           set -e
-          ls -l out
-          ID=$(gh api "repos/$REPO/releases?per_page=20" --jq '.[]|select(.draft and .tag_name=="v3.5.4")|.id' | head -1)
+          ID=$(gh api "repos/$REPO/releases?per_page=20" --jq '.[]|select(.draft and .name=="Version 3.5.4")|.id' | head -1)
           test -n "$ID"
-          gh api -X PATCH "repos/$REPO/releases/$ID" -f target_commitish=0c2bed12edb33d36e68c594e643e7c76d364b937 >/dev/null
-          for f in out/*; do
-            N=$(basename "$f")
-            OLD=$(gh api "repos/$REPO/releases/$ID/assets" --jq ".[]|select(.name==\"$N\")|.id")
-            [ -z "$OLD" ] || gh api -X DELETE "repos/$REPO/releases/assets/$OLD"
-            gh api -X POST "https://uploads.github.com/repos/$REPO/releases/$ID/assets?name=$N" -H "Content-Type: application/octet-stream" --input "$f" --jq '.name+" "+(.size|tostring)'
-          done
+          gh api -X PATCH "repos/$REPO/releases/$ID" -f tag_name=v3.5.4 -f target_commitish=0c2bed12edb33d36e68c594e643e7c76d364b937 --jq '.tag_name+" "+.name'
