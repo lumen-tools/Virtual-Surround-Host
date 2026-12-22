@@ -1857,7 +1857,11 @@ public:
         // Plugins report changes they make themselves, too (e.g. when processing starts again
         // after Speaker simulation was off, or the audio device was reopened). So a report only
         // counts if the plugin's state really differs from the saved one - checked once per report.
-        if (pluginTouched && plugin != nullptr)
+        // The built-in plugin only changes when the user chooses something in it: its state is simply compared,
+        // whenever that was (the rules for other plugins below missed some of the room changes).
+        if (dynamic_cast<builtin::Surround*> (plugin.get()) != nullptr)
+            pluginTouched = savedSettings["pluginPath"] == builtin::path && pluginStateNow() != pluginBaseline;
+        else if (pluginTouched && plugin != nullptr)
         {
             if (const auto events = pluginEvents.load(); events != checkedPluginEvents)
             {
@@ -2221,8 +2225,14 @@ public:
         lastPluginGestureEnd = Time::getMillisecondCounter();
     }
 
-    void audioProcessorChanged (AudioProcessor*, const ChangeDetails& details) override
+    void audioProcessorChanged (AudioProcessor* p, const ChangeDetails& details) override
     {
+        if (dynamic_cast<builtin::Surround*> (p) != nullptr)
+        {
+            // Another room: the * appears (or goes) at once.
+            MessageManager::callAsync ([safe = Component::SafePointer<MainComponent> (this)] { if (safe != nullptr) safe->updateStateDisplay(); });
+            return;
+        }
         if ((details.programChanged || details.nonParameterStateChanged)
             && Time::getMillisecondCounter() - pluginLoadedTime > 2000 && userWorksInPlugin())
         {
@@ -2764,6 +2774,8 @@ private:
         }
         if (plugin != nullptr)
             plugin->removeListener (this);
+        if (dynamic_cast<builtin::Surround*> (plugin.get()) != nullptr)
+            pluginTouched = false;
         plugin.reset();
         params = {};
         for (auto& box : axisBoxes)
@@ -3791,7 +3803,7 @@ private:
         if (plugin != nullptr && ! pluginBaselineSettled && Time::getMillisecondCounter() - pluginLoadedTime > 2500)
         {
             pluginBaselineSettled = true;
-            if (! pluginTouched)
+            if (! pluginTouched && dynamic_cast<builtin::Surround*> (plugin.get()) == nullptr)
                 pluginBaseline = pluginStateNow();
         }
         updateStateDisplay();

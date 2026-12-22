@@ -1,4 +1,8 @@
-## What's new in 3.5.0
+## What's new in 3.5.1
+
+- **Fixed: the * for unsaved changes** now always appears when you choose another room in Headphone Surround, and goes away when you choose the saved one again.
+
+## Also new since 3.2.0 (from 3.5.0)
 
 - **A new window.** The side now follows the sound: **Sound in** → **Plugin** → **Headphones**, joined by a line. You see at a glance what is connected and where the sound stops.
 - **Simpler:** head tracking shows its settings only while it is on, and what you rarely need is under **More settings** (volume keys, auto-reconnect, plugin zoom, tray, start with the system ...). 
