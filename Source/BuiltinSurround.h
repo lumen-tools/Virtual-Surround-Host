@@ -20,6 +20,7 @@
 #include <atomic>
 #include <cmath>
 #include <vector>
+#include "CleanLimiter.h"
 
 namespace builtin
 {
@@ -214,7 +215,7 @@ public:
     String getRoom() const { return room; }
     String getRoomError() const { return roomError; }
 
-    // Turns the room down before the limiter: loud presets push a hard kick into it, which can be heard as a crackle.
+    // Turns the room down before the limiter, for very loud presets.
     static constexpr float lowestGainDb = -18.0f;
     float getGainDb() const    { return gainDb; }
     float getGain() const      { return Decibels::decibelsToGain (gainDb.load()); }
@@ -314,10 +315,9 @@ public:
         lfe.reset();
         scratch.setSize (2, jmax (1, maxBlock));
         sum.setSize (2, jmax (1, maxBlock));
-        limiterGain = 1.0f;
+        limiter.prepare (sampleRate);
         gain.reset (sampleRate, 0.03);
         gain.setCurrentAndTargetValue (getGain());
-        limiterRelease = (float) std::exp (-1.0 / (0.1 * sampleRate));
         updateChannelMap();
     }
 
@@ -353,7 +353,7 @@ public:
         }
 
         // LFE: below 120 Hz to both ears, then the mix level of the Headphone Surround plugin and a
-        // limiter (instant attack, 100 ms release) so the sum of seven speakers never clips.
+        // limiter, so the sum of seven speakers never clips.
         auto* left = sum.getWritePointer (0);
         auto* right = sum.getWritePointer (1);
         const bool hasLfe = isPositiveAndBelow (lfeChannel, buffer.getNumChannels());
@@ -366,14 +366,10 @@ public:
         {
             const float level = mixGain * gain.getNextValue();
             const float bass = lfeIn != nullptr ? lfe.processSample (lfeIn[i]) : 0.0f;
-            float l = (left[i] + bass) * level;
-            float r = (right[i] + bass) * level;
-            const float peak = jmax (std::abs (l), std::abs (r));
-            const float target = peak > ceiling ? ceiling / peak : 1.0f;
-            limiterGain = target < limiterGain ? target : target + (limiterGain - target) * limiterRelease;
-            left[i] = l * limiterGain;
-            right[i] = r * limiterGain;
+            left[i] = (left[i] + bass) * level;
+            right[i] = (right[i] + bass) * level;
         }
+        limiter.process (left, right, n, ceiling);
 
         for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
         {
@@ -457,7 +453,7 @@ private:
     std::array<std::atomic<float>, numSpeakers + 1> levels {};
     dsp::IIR::Filter<float> lfe;
     AudioBuffer<float> scratch, sum;
-    float limiterGain = 1.0f, limiterRelease = 0.9998f;
+    CleanLimiter limiter;
     std::atomic<float> gainDb { 0.0f };
     SmoothedValue<float> gain { 1.0f };
     String room, roomError;
@@ -501,8 +497,7 @@ inline SurroundEditor::SurroundEditor (Surround& p) : AudioProcessorEditor (p), 
                               });
     };
 
-    // Before the limiter: a loud room that crackles with a hard kick is turned down here. Stays as it is when another
-    // room is chosen.
+    // Before the limiter, for very loud presets. Stays as it is when another room is chosen.
     for (auto* l : { &gainTitle, &gainValue })
     {
         addAndMakeVisible (l);
@@ -515,7 +510,7 @@ inline SurroundEditor::SurroundEditor (Surround& p) : AudioProcessorEditor (p), 
     gainValue.setJustificationType (Justification::centredRight);
     addAndMakeVisible (gainSlider);
     gainSlider.setTitle ("Gain");
-    gainSlider.setTooltip ("Turn this down if a loud room crackles. Double-click: 0 dB.");
+    gainSlider.setTooltip ("Turns the room down before the limiter. Double-click: 0 dB.");
     gainSlider.setRange (Surround::lowestGainDb, 0.0, 0.5);
     gainSlider.setDoubleClickReturnValue (true, 0.0);
     gainSlider.setColour (Slider::trackColourId, ui::accent.withAlpha (0.7f));
