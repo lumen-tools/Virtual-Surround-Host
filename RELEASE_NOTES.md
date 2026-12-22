@@ -8,7 +8,7 @@
 - **ASIO interfaces that are not running are marked "(STOPPED)"** in the output list: not connected, or used by another program. VSH looks for them in the background, so the window never freezes, and opens the interface by itself as soon as it is back.
 - **Renamed devices are found again.** VSH also remembers the fixed ID of every device, so renaming Hi-Fi Cable or your headphones in the sound settings changes nothing, also for older save states.
 - **7.1.4 is gone:** games and films on Windows and Mac deliver 7.1 at most to a virtual cable.
-- **Fixed: loud noise on the wrong channels** after another program (such as Sidebar) had switched Hi-Fi Cable to another format. VSH now lets Windows deliver the sound in one fixed format, and opens the cable again by itself when it is switched.
+- **Safer when another program switches the cable:** VSH lets Windows deliver the sound in one fixed format, and opens the cable again from scratch when Sidebar or the sound settings switch it.
 - **Fixed:** tooltips no longer disappear behind the plugin.
 - **Fixed:** with Hi-Fi Cable set to 5.1, the standard channel routing left the surround channels silent.
 - **Input levels** show only the channels that are used, with a peak line; a channel that clips turns red.
