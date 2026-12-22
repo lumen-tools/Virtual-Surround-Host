@@ -16,7 +16,8 @@ jobs:
         include:
           - os: windows-latest
             artifact: VirtualSurroundHost-Windows
-          - os: macos-latest
+          # Intel Macs are assigned at once, Apple silicon ones often not at all. The app is universal either way.
+          - os: macos-26-intel
             artifact: VirtualSurroundHost-macOS
     runs-on: ${{ matrix.os }}
     steps:
@@ -41,6 +42,7 @@ jobs:
           codesign --force --deep --sign - --identifier io.github.lumen-tools.virtual-surround-host "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
           codesign -d --requirements - "$APP"
+          lipo "$APP/Contents/MacOS/"* -verify_arch arm64 x86_64
           plutil -p "$APP/Contents/Info.plist" | grep -i -E "NSMicrophoneUsageDescription|CFBundleIdentifier"
           mkdir -p out
           ditto -c -k --keepParent "$APP" "out/${{ matrix.artifact }}.zip"
