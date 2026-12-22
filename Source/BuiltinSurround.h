@@ -215,10 +215,10 @@ public:
     String getRoom() const { return room; }
     String getRoomError() const { return roomError; }
 
-    // Turns the room down before the limiter, for very loud presets.
-    static constexpr float lowestGainDb = -18.0f;
+    // Turns the room down before the limiter, for very loud presets. The lowest value is silence.
+    static constexpr float lowestGainDb = -48.0f;
     float getGainDb() const    { return gainDb; }
-    float getGain() const      { return Decibels::decibelsToGain (gainDb.load()); }
+    float getGain() const      { return Decibels::decibelsToGain (gainDb.load(), lowestGainDb); }
     void setGainDb (float db)  { gainDb = jlimit (lowestGainDb, 0.0f, db); }
 
     // For the picture: is a speaker (or the sub, index numSpeakers) fed, and its peak since the last call.
@@ -532,7 +532,7 @@ inline SurroundEditor::SurroundEditor (Surround& p) : AudioProcessorEditor (p), 
 inline void SurroundEditor::showGain()
 {
     const auto db = (double) surround.getGainDb();
-    gainValue.setText (db == 0.0 ? String ("0 dB") : String (db, 1) + " dB", dontSendNotification);
+    gainValue.setText (db == 0.0 ? String ("0 dB") : db <= Surround::lowestGainDb ? String ("Mute") : String (db, 1) + " dB", dontSendNotification);
 }
 
 inline void SurroundEditor::refresh()
