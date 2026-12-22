@@ -1400,6 +1400,15 @@ public:
         settings = state != nullptr ? std::move (state) : std::make_unique<PropertySet>();
         addDefaultFormatsToManager (formatManager);
 
+        // The first 3.5.4 kept the volumes of the outputs in the save state.
+        for (auto& key : settings->getAllProperties().getAllKeys())
+            if (key.startsWith ("outputVolume "))
+            {
+                if (! cache.containsKey (key))
+                    cache.setValue (key, settings->getValue (key));
+                settings->removeValue (key);
+            }
+
         // Startup crash guard: if the previous start never finished, start without opening the
         // audio device and plugin of the save state. The flag is written to disk right away and
         // cleared once the app has been running for a few seconds (and on a normal quit).
@@ -1737,6 +1746,7 @@ public:
 
     ~MainComponent() override
     {
+        storeVolume();
         // Windows opened from here (audio settings, channels, headphone correction ...) refer to
         // this component: close them, e.g. when another save state replaces it.
         for (auto& d : dialogs)
@@ -3471,6 +3481,7 @@ private:
 
         if (source != volumeSource || target != volumeTarget)
         {
+            storeVolume();
             volumeSource = source;
             volumeTarget = target;
             volumeControl.setDevices (source.toStdString(), target.toStdString());
@@ -3482,6 +3493,13 @@ private:
         }
         if (source.isEmpty() || target.isEmpty())
             engine.setVolumeGains (1.0f, 1.0f);
+    }
+
+    void storeVolume()
+    {
+        if (volumeToKeepKey.isNotEmpty())
+            cache.setValue (volumeToKeepKey, volumeToKeep);
+        volumeToKeepKey.clear();
     }
 
     void followSystemVolume()
@@ -3512,7 +3530,7 @@ private:
             volumeNeedsSync = false;
             if (! own)      // no volume of its own: never at full volume while that turns out
                 volumeTargetFailingSince = jmax ((uint32) 1, Time::getMillisecondCounter() - 3000);
-            const auto kept = (float) settings->getDoubleValue ("outputVolume " + volumeTarget, -1.0);
+            const auto kept = (float) cache.getDoubleValue ("outputVolume " + volumeTarget, -1.0);
             const float start = startedVolume = vsh::startVolume (src.scalar, own ? dst.scalar : -1.0f, kept);
             if (std::abs (start - src.scalar) > 0.005f && volumeControl.writeSource (start, own ? dst.muted : src.muted))
             {
@@ -3526,8 +3544,19 @@ private:
             return;
         }
 
-        if (const auto key = "outputVolume " + volumeTarget; vsh::worthKeeping (src.scalar, startedVolume, (float) settings->getDoubleValue (key, -1.0)))
-            settings->setValue (key, src.scalar);
+        // Not in the save state: turning the volume is no change to save. The cache file is written at once, so only
+        // when the volume has been left alone for half a second (or the output changes, or VSH quits).
+        if (const auto key = "outputVolume " + volumeTarget; vsh::worthKeeping (src.scalar, startedVolume, (float) cache.getDoubleValue (key, -1.0)))
+        {
+            if (volumeToKeepKey != key || std::abs (volumeToKeep - src.scalar) > 0.0005f)
+                volumeToKeepTicks = 0;
+            volumeToKeepKey = key;
+            volumeToKeep = src.scalar;
+            if (++volumeToKeepTicks >= 5)
+                storeVolume();
+        }
+        else
+            volumeToKeepKey.clear();
 
         // At every check (10 times a second) the headphones are set to the system volume - writing
         // only changes something if it differs. So the volume is right from the start even if the
@@ -4945,6 +4974,9 @@ private:
     int volumeSyncTries = 0;
     String stereoSetFor;         // see updateInputFormat
     float startedVolume = -1.0f; // see vsh::worthKeeping
+    String volumeToKeepKey;      // a volume just set, see storeVolume()
+    float volumeToKeep = 0.0f;
+    int volumeToKeepTicks = 0;
     int volumeHoldTicks = 0;
     bool formatRefused = false, settingUpCable = false;     // see chooseFormat
     int detectedSpeakers = 0; // the input format read from the recorded device, 0: chosen by hand
