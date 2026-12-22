@@ -1,0 +1,22 @@
+name: Probe BlackHole layout
+on: { push: { branches: [probe-blackhole] } }
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          brew install --cask blackhole-16ch || true
+          ls /Library/Audio/Plug-Ins/HAL
+          sudo killall -9 coreaudiod || true
+          sleep 6
+          clang++ -std=c++17 probe/layout.cpp Source/CableSetup_mac.cpp -framework CoreAudio -framework CoreFoundation -o layout && ./layout
+      - name: VLC
+        if: always()
+        run: |
+          brew install --cask vlc
+          brew install ffmpeg || true
+          ffmpeg -loglevel error -f lavfi -i "sine=f=440:d=4" -af "pan=7.1|SL=c0|SR=c0" -ar 48000 side.wav
+          brew install switchaudio-osx && SwitchAudioSource -s "BlackHole 16ch"
+          ffmpeg -hide_banner -f avfoundation -list_devices true -i "" || true
+          /Applications/VLC.app/Contents/MacOS/VLC -I dummy -vv --play-and-exit side.wav 2>&1 | grep -iE "auhal|channel|swapp|layout|output:" | head -60
