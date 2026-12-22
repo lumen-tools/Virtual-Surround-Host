@@ -158,6 +158,8 @@ bool queryFormat (const std::string& deviceName, Format& format)
     REFERENCE_TIME defaultPeriod = 0, minimumPeriod = 0;
     client->GetDevicePeriod (&defaultPeriod, &minimumPeriod);
     format.channels = f.channels;
+    format.sampleBits = f.bytesPerSample * 8;
+    format.isFloat = f.isFloat;
     format.sampleRate = f.sampleRate;
     format.periodFrames = defaultPeriod > 0 ? (int) (defaultPeriod * f.sampleRate / 10000000.0 + 0.5) : 480;
     return true;
@@ -202,8 +204,40 @@ struct Capture::Impl
         if (SUCCEEDED (hr))
             hr = renderClient->SetEventHandle (event);
         if (SUCCEEDED (hr))
-            hr = captureClient->Initialize (AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
-                                            2000000 /* 200 ms */, 0, mix, nullptr);
+        {
+            // Always as 32-bit float, converted by Windows if needed. What the device calls its mix format
+            // is not always what arrives: other programs can change it (Sidebar sets Hi-Fi Cable to PCM),
+            // and samples read in the wrong format are loud noise on the wrong channels.
+            WAVEFORMATEXTENSIBLE wanted {};
+            wanted.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+            wanted.Format.nChannels = (WORD) f.channels;
+            wanted.Format.nSamplesPerSec = (DWORD) f.sampleRate;
+            wanted.Format.wBitsPerSample = 32;
+            wanted.Format.nBlockAlign = (WORD) (f.channels * 4);
+            wanted.Format.nAvgBytesPerSec = wanted.Format.nSamplesPerSec * wanted.Format.nBlockAlign;
+            wanted.Format.cbSize = 22;
+            wanted.Samples.wValidBitsPerSample = 32;
+            wanted.dwChannelMask = mix->wFormatTag == WAVE_FORMAT_EXTENSIBLE && mix->cbSize >= 22
+                                       ? reinterpret_cast<const WAVEFORMATEXTENSIBLE*> (mix)->dwChannelMask : 0;
+            wanted.SubFormat = { WAVE_FORMAT_IEEE_FLOAT, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71 } };
+            constexpr DWORD convert = 0x80000000 /* AUTOCONVERTPCM */ | 0x08000000 /* SRC_DEFAULT_QUALITY */;
+            hr = captureClient->Initialize (AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK | convert,
+                                            2000000 /* 200 ms */, 0, &wanted.Format, nullptr);
+            if (SUCCEEDED (hr))
+            {
+                f.isFloat = true;
+                f.bytesPerSample = 4;
+                f.blockAlign = f.channels * 4;
+            }
+            else
+            {
+                // Not possible here: in the device's own format.
+                captureClient = activateClient (device.Get());
+                hr = captureClient == nullptr ? E_FAIL
+                                              : captureClient->Initialize (AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
+                                                                           2000000, 0, mix, nullptr);
+            }
+        }
         CoTaskMemFree (mix);
 
         ComPtr<IAudioRenderClient> renderService;

@@ -3,8 +3,12 @@
 - **A new window.** The side now follows the sound: **Sound in** → **Plugin** → **Headphones**, joined by a line. You see at a glance what is connected and where the sound stops.
 - **Simpler:** head tracking shows its settings only while it is on, and what you rarely need is under **More settings** (volume keys, auto-reconnect, plugin zoom, tray, start with the system ...). 
 - **Headphone Surround shows the room:** your place from above with all speakers; their waves light up with the sound of each channel. Rooms are chosen from a list next to it.
-- **One simple format list: Auto, Stereo, 5.1, 7.1, 7.1.4.** *Auto* plays what you set up for Hi-Fi Cable (Windows, *Configure*) or BlackHole (Audio MIDI Setup, *Configure Speakers*) and shows it. Choose less, and VSH mixes the other channels in, so nothing gets lost; a small line tells when it does. Your cable can stay on 7.1 all the time.
-- **7.1 in a plugin that only takes 5.1 or stereo** is mixed down by itself in the same way. The switch *Mix 7.1 rear into 5.1* is gone.
+- **One format: Stereo, 5.1 or 7.1.** The list shows what your cable (Hi-Fi Cable, BlackHole) is set up for, and choosing another one sets the cable up in Windows or macOS as well. No more second setting in the sound settings, and nothing that has to match by hand. For headphones, take 7.1.
+- **A plugin that only takes 5.1 or stereo** gets the other channels mixed in by itself. The switch *Mix 7.1 rear into 5.1* is gone.
+- **ASIO interfaces that are not running are marked "(STOPPED)"** in the output list: not connected, or used by another program. VSH looks for them in the background, so the window never freezes, and opens the interface by itself as soon as it is back.
+- **Renamed devices are found again.** VSH also remembers the fixed ID of every device, so renaming Hi-Fi Cable or your headphones in the sound settings changes nothing, also for older save states.
+- **7.1.4 is gone:** games and films on Windows and Mac deliver 7.1 at most to a virtual cable.
+- **Fixed: loud noise on the wrong channels** after another program (such as Sidebar) had switched Hi-Fi Cable to another format. VSH now lets Windows deliver the sound in one fixed format, and opens the cable again by itself when it is switched.
 - **Fixed:** tooltips no longer disappear behind the plugin.
 - **Fixed:** with Hi-Fi Cable set to 5.1, the standard channel routing left the surround channels silent.
 - **Input levels** show only the channels that are used, with a peak line; a channel that clips turns red.

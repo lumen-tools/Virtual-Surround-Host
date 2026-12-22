@@ -34,6 +34,8 @@
 #include <memory>
 #include <vector>
 
+#include "AsioCheck.h"
+
 namespace vsh
 {
 using namespace juce;
@@ -232,6 +234,8 @@ public:
         return output->getDefaultOutputChannels();
     }
 
+    // Expires with the device.
+    std::weak_ptr<int> getToken() const { return token; }
     bool isAsioOutput() const { return output->getTypeName() == "ASIO"; }
     bool hasControlPanel() const override { return output->hasControlPanel(); }
     bool showControlPanel() override      { return output->showControlPanel(); }
@@ -320,6 +324,7 @@ public:
         hostInputFill = 0;
         callback->audioDeviceAboutToStart (this);
         host = callback;
+        lastOutputCall = juce::Time::getMillisecondCounter();
         playing = true;
         output->start (&outputSide);
         if (inputOpen)
@@ -338,7 +343,13 @@ public:
             callback->audioDeviceStopped();
     }
 
-    bool isPlaying() override { return playing && output->isPlaying() && (! inputOpen || input->isPlaying()); }
+    bool isPlaying() override
+    {
+        // Unplugged while it plays: many ASIO drivers report nothing, they just stop asking for sound.
+        if (playing && isAsioOutput() && juce::Time::getMillisecondCounter() - lastOutputCall.load() > 3000)
+            return false;
+        return playing && output->isPlaying() && (! inputOpen || input->isPlaying());
+    }
 
     String getLastError() override
     {
@@ -357,6 +368,9 @@ public:
     BigInteger getActiveInputChannels() const override  { return inputOpen ? input->getActiveInputChannels() : BigInteger(); }
     int getOutputLatencyInSamples() override     { return output->getOutputLatencyInSamples() + (inputOpen ? fifo.getTargetFill() : 0); }
     int getInputLatencyInSamples() override      { return inputOpen ? input->getInputLatencyInSamples() + hostBlock : 0; }
+
+    // The recorded device was switched to another format (e.g. from stereo to 7.1).
+    bool sourceChanged() const;
 
     int getXRunCount() const noexcept override
     {
@@ -427,6 +441,7 @@ private:
         void audioDeviceIOCallbackWithContext (const float* const*, int, float* const* outputs, int numOutputs,
                                                int numSamples, const AudioIODeviceCallbackContext& context) override
         {
+            owner.lastOutputCall = juce::Time::getMillisecondCounter();
             if (! owner.inputOpen)
             {
                 if (auto* callback = owner.host.load())
@@ -480,6 +495,8 @@ private:
     int hostBlock = 480, hostInputFill = 0;
     std::atomic<AudioIODeviceCallback*> host { nullptr };
     std::atomic<int> dropoutCount { 0 };
+    std::atomic<juce::uint32> lastOutputCall { 0 };
+    std::shared_ptr<int> token { std::make_shared<int> (0) };
     String lastError;
     bool opened = false, inputOpen = false, playing = false;
 };
@@ -578,6 +595,12 @@ public:
     }
 
     bool isPlaying() override                            { return capture.isRunning(); }
+    // The device was switched to another format since it was opened: it has to be opened again.
+    bool sourceChanged() const
+    {
+        loopback::Format now;
+        return opened && loopback::queryFormat (playback.toStdString(), now) && now.differsFrom (format);
+    }
     String getLastError() override                       { return lastError; }
     int getCurrentBufferSizeSamples() override           { return getDefaultBufferSize(); }
     double getCurrentSampleRate() override               { return format.sampleRate; }
@@ -597,6 +620,15 @@ private:
     bool opened = false;
 };
 #endif
+
+inline bool DirectDevice::sourceChanged() const
+{
+   #if JUCE_WINDOWS
+    if (auto* loop = dynamic_cast<LoopbackDevice*> (input.get()); loop != nullptr && inputOpen)
+        return loop->sourceChanged();
+   #endif
+    return false;
+}
 
 //==============================================================================
 // Stands in for the save state's devices while they are not connected: it shows them in Audio
@@ -681,6 +713,7 @@ public:
        #if JUCE_WINDOWS && JUCE_ASIO
         asio.reset (AudioIODeviceType::createAudioIODeviceType_ASIO());
        #endif
+        check.onChange = [this] { updateStopped(); callDeviceChangeListeners(); };
         inner->addListener (this);
     }
 
@@ -702,6 +735,7 @@ public:
             for (auto& n : asio->getDeviceNames (false))
                 if (! n.containsIgnoreCase ("FlexASIO"))
                     asioOutputs.add (n + asioSuffix);
+            checkAsio (false);
         }
        #endif
     }
@@ -727,10 +761,48 @@ public:
     bool isConnected (const String& name, bool isInput) const
     {
        #if JUCE_WINDOWS
-        if ((isInput ? loopbackInputs : asioOutputs).contains (name))
+        if (isInput && loopbackInputs.contains (name))
             return true;
+        // A driver stays installed while its interface is unplugged: see AsioCheck.
+        if (! isInput && asioOutputs.contains (name))
+            return asioInUse (name) || check.stateOf (driverOf (name)) == AsioCheck::ready;
        #endif
         return inner->getDeviceNames (isInput).contains (name);
+    }
+
+    // True if the driver is installed, but its interface is not there or used by another program.
+    static bool isStopped (const String& name)
+    {
+        const ScopedLock sl (stoppedLock());
+        return stoppedNames().contains (name);
+    }
+
+    // Looks which ASIO drivers have their interface connected (in the background, never the one in use).
+    // onlyStopped: only those that were not there the last time.
+    void checkAsio (bool onlyStopped)
+    {
+       #if JUCE_WINDOWS
+        StringArray drivers;
+        for (auto& n : asioOutputs)
+            if (! asioInUse (n) && ! check.isFresh (driverOf (n))
+                && (! onlyStopped || (check.stateOf (driverOf (n)) == AsioCheck::stopped && Time::getMillisecondCounter() - refusedAt > 60000)))
+                drivers.add (driverOf (n));
+        if (const int i = drivers.indexOf (driverOf (wantedOutput)); i > 0)
+            drivers.move (i, 0);
+        check.request (drivers);
+        updateStopped();
+       #else
+        ignoreUnused (onlyStopped);
+       #endif
+    }
+
+    // The interface stopped asking for sound, or its driver did not open.
+    void asioFailed (const String& name)
+    {
+        check.set (driverOf (name), AsioCheck::stopped);
+        refusedAt = Time::getMillisecondCounter();
+        updateStopped();
+        MessageManager::callAsync ([this, alive = std::weak_ptr<int> (aliveToken)] { if (! alive.expired()) callDeviceChangeListeners(); });
     }
 
     // The devices the user chose (save state or Audio settings) with their sample rate and buffer
@@ -777,8 +849,22 @@ public:
         std::unique_ptr<AudioIODevice> out;
         if (isAsioName (outputName))
         {
+            // Only opened right after the check found the interface: opening a driver without it blocks the
+            // window for seconds. Until then the placeholder stands in; the check opens it (updateWaitingForDevice).
+            if (! asioInUse (outputName) && ! check.isFresh (driverOf (outputName)))
+            {
+                check.set (driverOf (outputName), AsioCheck::unknown);
+                check.request ({ driverOf (outputName) });
+                return new PlaceholderDevice (outputName, inputName, getTypeName(), wantedRate, wantedBufferSize);
+            }
             if (asio != nullptr)
-                out.reset (asio->createDevice (outputName.dropLastCharacters ((int) strlen (asioSuffix)), {}));
+                out.reset (asio->createDevice (driverOf (outputName), {}));
+            if (out != nullptr && out->getLastError().isNotEmpty())
+            {
+                out.reset();
+                asioFailed (outputName);
+                return new PlaceholderDevice (outputName, inputName, getTypeName(), wantedRate, wantedBufferSize);
+            }
         }
         else
             out.reset (inner->createDevice (outputName, {}));
@@ -792,10 +878,34 @@ public:
        #endif
         if (inputName.isNotEmpty())
             in.reset (inner->createDevice ({}, inputName));
-        return new DirectDevice (getTypeName(), std::move (out), std::move (in));
+        auto* device = new DirectDevice (getTypeName(), std::move (out), std::move (in));
+        if (isAsioName (outputName))
+        {
+            asioName = outputName;
+            asioToken = device->getToken();
+        }
+        return device;
     }
 
 private:
+    static String driverOf (const String& name) { return name.dropLastCharacters ((int) strlen (asioSuffix)); }
+    bool asioInUse (const String& name) const   { return name == asioName && ! asioToken.expired(); }
+
+    // For the lists: drawn with "(STOPPED)" behind the name (see HostLookAndFeel).
+    static StringArray& stoppedNames()     { static StringArray names; return names; }
+    static CriticalSection& stoppedLock()  { static CriticalSection lock; return lock; }
+    void updateStopped()
+    {
+       #if JUCE_WINDOWS
+        StringArray names;
+        for (auto& n : asioOutputs)
+            if (! asioInUse (n) && check.stateOf (driverOf (n)) == AsioCheck::stopped)
+                names.add (n);
+        const ScopedLock sl (stoppedLock());
+        stoppedNames() = names;
+       #endif
+    }
+
     void audioDeviceListChanged() override
     {
         scanForDevices();
@@ -803,6 +913,11 @@ private:
     }
 
     std::unique_ptr<AudioIODeviceType> inner, asio;
+    AsioCheck check;
+    std::shared_ptr<int> aliveToken { std::make_shared<int> (0) };
+    std::weak_ptr<int> asioToken;     // the open device on an ASIO driver
+    String asioName;
+    uint32 refusedAt = 0;
     StringArray missingOutputs, missingInputs;
     String wantedOutput, wantedInput;
     double wantedRate = 0;

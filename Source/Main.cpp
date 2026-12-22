@@ -12,6 +12,8 @@
 #include "DirectDevice.h"
 #include "SystemVolume.h"
 #include "SpeakerSetup.h"
+#include "DeviceNames.h"
+#include "CableSetup.h"
 #include "TrayMenu.h"
 #include "SaveStates.h"
 #include "NativeClip.h"
@@ -87,7 +89,6 @@ struct InputLayout
 std::vector<InputLayout> inputLayouts()
 {
     return { { "7.1 (8 channels)",    AudioChannelSet::create7point1() },
-             { "7.1.4 (12 channels)", AudioChannelSet::create7point1point4() },
              { "5.1 (6 channels)",    AudioChannelSet::create5point1() },
              { "Stereo (2 channels)", AudioChannelSet::stereo() } };
 }
@@ -748,8 +749,8 @@ private:
 //==============================================================================
 // Apple-style palette (dark appearance).
 // Twelve input level meters (green, yellow, red), fed with peak values from the audio thread.
-// The list of formats: Auto, then what is played at most.
-static const char* const formatNames[] { "Auto", "Stereo", "5.1", "7.1", "7.1.4" };
+// The list of formats.
+static const char* const formatNames[] { "Stereo", "5.1", "7.1" };
 
 class LevelMeters : public Component, private Timer
 {
@@ -1499,18 +1500,15 @@ public:
 
         // (layoutLabel drawn by the sidebar)
         sidebar.addAndMakeVisible (layoutBox);
-        // What is played. Auto: what the cable is set up for. Less than that is mixed down.
-        layoutBox.setTooltip ("Auto plays what your cable is set up for. Choose less to have it mixed down.");
-        for (int i = 0; i <= 4; ++i)
+        // There is one format: the one the cable is set up for in the system (see chooseFormat).
+        layoutBox.setTooltip ("The speaker setup of your cable. Choosing another one changes it in the system as well.");
+        for (int i = 0; i < 3; ++i)
             layoutBox.addItem (formatNames[i], i + 1);
-        layoutBox.setSelectedId (formatChoice() + 1, dontSendNotification);
+        layoutBox.setSelectedId (3 - activeInputLayout(), dontSendNotification);
         layoutBox.onChange = [this]
         {
-            if (layoutBox.getSelectedId() == 0)
-                return;
-            settings->setValue ("formatChoice", layoutBox.getSelectedId() - 1);
-            applyLayout();
-            resized();
+            if (const int id = layoutBox.getSelectedId(); id > 0)
+                chooseFormat (id);
         };
 
         sidebar.addAndMakeVisible (speakerSimButton);
@@ -1773,7 +1771,7 @@ public:
     {
         PropertySet s;
         s.addAllPropertiesFrom (*settings);
-        s.setValue ("formatChoice", formatChoice());
+        s.setValue ("formatChoice", settings->getIntValue ("formatChoice", 0));
         s.setValue ("layout", jlimit (0, 3, settings->getIntValue ("layout", 0)));
         s.setValue ("speakerSim", speakerSimButton.getToggleState());
         s.setValue ("autoeqEnabled", autoEqButton.getToggleState());
@@ -2330,18 +2328,7 @@ public:
             text (line (20), shownInput.isNotEmpty() ? shownInput : String ("No device chosen"), false, true);
             y += 8;
             layoutBox.setBounds (line (30));
-            {
-                // "Auto (7.1)": shows what is played right now.
-                const auto now = inputLayouts()[(size_t) activeInputLayout()].name;
-                const auto automatic = "Auto (" + String (now).upToFirstOccurrenceOf (" (", false, false) + ")";
-                const auto title = formatChoice() == 0 ? automatic : String ("Auto");
-                if (layoutBox.getItemText (0) != title)
-                {
-                    layoutBox.changeItemText (1, title);
-                    layoutBox.setSelectedId (0, dontSendNotification);
-                    layoutBox.setSelectedId (formatChoice() + 1, dontSendNotification);
-                }
-            }
+            layoutBox.setSelectedId (3 - activeInputLayout(), dontSendNotification);
             if (const auto hint = mixHint(); hint.isNotEmpty())
                 text (line (24), hint, false, true);
             channelsButton.setBounds (line (30));
@@ -2362,7 +2349,7 @@ public:
         }
         {
             node ("Headphones", shownOutput.isNotEmpty());
-            text (line (20), shownOutput.isNotEmpty() ? shownOutput : String ("No device chosen"), false, true);
+            text (line (20), shownOutput.isNotEmpty() ? shownOutput + (vsh::DirectAudioType::isStopped (shownOutput) ? " (STOPPED)" : "") : String ("No device chosen"), false, true);
             y += 6;
             auto r = line (rowH);
             autoEqButton.setBounds (r.removeFromRight (44));
@@ -2992,14 +2979,20 @@ private:
         updateDownmix();
     }
 
-    // Which of inputLayouts() (7.1, 7.1.4, 5.1, stereo) the user chose; -1: Auto.
-    int formatChoice() const { return jlimit (0, 4, settings->getIntValue ("formatChoice", 0)); }
+    // Which of inputLayouts() (7.1, 5.1, stereo) was chosen for VSH alone; -1: the cable decides. The choice
+    // only counts if the cable does not tell its setup, or the system refused to change it.
     int chosenLayout() const
     {
-        static constexpr int layoutOf[] { -1, 3, 2, 0, 1 }; // Auto, stereo, 5.1, 7.1, 7.1.4
-        return layoutOf[formatChoice()];
+        const int choice = settings->getIntValue ("formatChoice", 0);       // 1 = stereo, 2 = 5.1, 3 = 7.1
+        return (detectedSpeakers > 0 && ! formatRefused) || choice < 1 || choice > 3 ? -1 : 3 - choice;
     }
-    static int layoutForSpeakers (int n) { return n == 8 ? 0 : n == 12 ? 1 : n == 6 ? 2 : n == 2 ? 3 : -1; }
+    // "layout" of save states up to 3.2: 0 = 7.1, 1 = 7.1.4 (gone, now 7.1), 2 = 5.1, 3 = stereo.
+    int olderLayout() const
+    {
+        const int old = settings->getIntValue ("layout", 0);
+        return old == 2 ? 1 : old == 3 ? 2 : 0;
+    }
+    static int layoutForSpeakers (int n) { return n == 8 ? 0 : n == 6 ? 1 : n == 2 ? 2 : -1; }
 
     // The layout that is played: the chosen one, but never more than what comes in. If the device does
     // not tell what it is set up for, the choice says it (Auto: the format of older save states, or 7.1).
@@ -3008,7 +3001,7 @@ private:
         const int chosen = chosenLayout(), detected = layoutForSpeakers (detectedSpeakers);
         const auto layouts = inputLayouts();
         if (detected < 0)
-            return chosen >= 0 ? chosen : jlimit (0, (int) layouts.size() - 1, settings->getIntValue ("layout", 0));
+            return chosen >= 0 ? chosen : olderLayout();
         return chosen >= 0 && layouts[(size_t) chosen].set.size() < detectedSpeakers ? chosen : detected;
     }
 
@@ -3020,7 +3013,7 @@ private:
         const int in = incomingChannels();
         if (playedChannels == 0 || playedChannels >= in || (playedChannels != 6 && playedChannels != 2))
             return {};
-        return String (in == 6 ? "5.1" : in == 12 ? "7.1.4" : "7.1") + " comes in, mixed into " + (playedChannels == 6 ? "5.1" : "stereo");
+        return String (in == 6 ? "5.1" : "7.1") + " comes in, mixed into " + (playedChannels == 6 ? "5.1" : "stereo");
     }
 
     // Fewer channels are played than come in (chosen, or the plugin takes no more): the others are mixed
@@ -3241,8 +3234,15 @@ private:
         // The current choice (also after a change in Audio settings) is what stays listed when unplugged.
         if (auto xml = wantedDeviceXml())
             setWantedFormat (xml.get());
+        deviceMemory.learn();
         StringArray outs, ins;
-        const auto missing = missingWantedDevices (&outs, &ins);
+        auto missing = missingWantedDevices (&outs, &ins);
+        if (! missing.isEmpty() && followRenames())
+        {
+            outs.clear();
+            ins.clear();
+            missing = missingWantedDevices (&outs, &ins);
+        }
         for (auto* type : deviceManager.getAvailableDeviceTypes())
             if (auto* direct = dynamic_cast<vsh::DirectAudioType*> (type))
                 direct->setMissingDevices (outs, ins);
@@ -3276,6 +3276,36 @@ private:
             audioStartTime = lastCallbackTime = Time::getMillisecondCounter();
             deviceStoppedUnexpectedly = false;
         }
+    }
+
+    // A wanted device was renamed in the system settings: it is opened under its new name.
+    bool followRenames()
+    {
+        auto xml = wantedDeviceXml();
+        if (xml == nullptr)
+            return false;
+        bool changed = false;
+        for (auto* attribute : { "audioInputDeviceName", "audioOutputDeviceName" })
+        {
+            const auto name = xml->getStringAttribute (attribute);
+           #if JUCE_WINDOWS
+            const String suffix = name.endsWith (vsh::LoopbackDevice::suffix) ? vsh::LoopbackDevice::suffix : "";
+           #else
+            const String suffix;
+           #endif
+            if (const auto now = deviceMemory.renamed (name.dropLastCharacters (suffix.length())); now.isNotEmpty())
+            {
+                xml->setAttribute (attribute, now + suffix);
+                changed = true;
+            }
+        }
+        if (! changed)
+            return false;
+        settings->setValue ("audioDevice", xml.get());
+        setWantedFormat (xml.get());
+        deviceManager.closeAudioDevice();
+        deviceManager.initialise (microphoneDenied ? 0 : 16, 16, xml.get(), false);
+        return true;
     }
 
     // VSH Direct: opens the wanted devices even though one is missing - that gives a placeholder
@@ -3662,7 +3692,7 @@ private:
         }
 
         // A device that is not connected is not retried: it is opened when it appears.
-        if (waitingForDevice.isNotEmpty())
+        if (waitingForDevice.isNotEmpty() || settingUpCable)
             return;
 
         const bool error   = engine.takeDeviceError();
@@ -3772,6 +3802,11 @@ private:
             updateRouting();
             updateInputFormat();
             publishStatus();
+            // Are stopped ASIO interfaces back? (While one is wanted, or a list of them may be open.)
+            if (waitingForDevice.isNotEmpty() || ! dialogs.isEmpty())
+                for (auto* type : deviceManager.getAvailableDeviceTypes())
+                    if (auto* direct = dynamic_cast<vsh::DirectAudioType*> (type))
+                        direct->checkAsio (true);
         }
         const int rate = (int) (angleMessages - lastCountedAngles) * 2;
         lastCountedAngles = angleMessages;
@@ -3811,8 +3846,20 @@ private:
         }
         else if (waitingForDevice.isNotEmpty())
         {
-            c = amber; status = "Waiting for: " + waitingForDevice;
-            detail = "Connect the device - it is opened automatically. No other device is used meanwhile.";
+            c = amber; status = vsh::DirectAudioType::isStopped (waitingForDevice) ? waitingForDevice + " (STOPPED)" : "Waiting for: " + waitingForDevice;
+            detail = vsh::DirectAudioType::isStopped (waitingForDevice)
+                       ? "The interface is not connected, or another program uses it. It is opened automatically as soon as it is back."
+                       : "Connect the device - it is opened automatically. No other device is used meanwhile.";
+        }
+        else if (formatRefused)
+        {
+            // What was chosen did not happen, and how to do it by hand (see chooseFormat).
+            c = amber; status = "The system did not set the cable to " + String (formatNames[jlimit (0, 2, settings->getIntValue ("formatChoice", 3) - 1)]);
+           #if JUCE_MAC
+            detail = "Please do it in Audio MIDI Setup > Configure Speakers. Until then extra channels are mixed in.";
+           #else
+            detail = "Please do it in the Windows sound settings > Configure. Until then extra channels are mixed in.";
+           #endif
         }
         else if (deviceStoppedUnexpectedly)
         {
@@ -3966,13 +4013,61 @@ private:
         return noRearPair && routingMode != "custom" ? pluginChannel : sourceFor (pluginChannel);
     }
 
+    // The format chosen in the list (1 = stereo, 2 = 5.1, 3 = 7.1): the cable is set up for it in the system,
+    // so there is only one format and nothing has to be mixed. If the system refuses, VSH mixes down itself.
+    void chooseFormat (int choice)
+    {
+        settings->setValue ("formatChoice", choice);
+        const int want = choice == 1 ? 2 : choice == 2 ? 6 : 8;
+        formatRefused = false;
+        if (detectedSpeakers <= 0 || want == detectedSpeakers)
+        {
+            applyLayout();
+            resized();
+            return;
+        }
+        auto name = deviceManager.getAudioDeviceSetup().inputDeviceName;
+       #if JUCE_WINDOWS
+        if (name.endsWith (vsh::LoopbackDevice::suffix))
+            name = name.dropLastCharacters ((int) strlen (vsh::LoopbackDevice::suffix));
+       #endif
+        settingUpCable = true;
+        deviceManager.closeAudioDevice();       // nothing of the old format is left
+        const bool ok = cablesetup::set (name.toStdString(), want);
+        Timer::callAfterDelay (600, [safe = SafePointer<MainComponent> (this), ok, want]
+        {
+            if (safe == nullptr)
+                return;
+            safe->settingUpCable = false;
+            safe->deviceManager.restartLastAudioDevice();
+            safe->detectedSpeakers = -1;
+            safe->updateInputFormat();
+            safe->formatRefused = ! ok || safe->detectedSpeakers != want;
+            safe->applyLayout();
+            safe->resized();
+        });
+    }
+
     // The input format follows the speaker setup of the recorded device (e.g. Hi-Fi Cable, BlackHole).
     // The list in VSH decides how much of it is played.
     void updateInputFormat()
     {
+        if (settingUpCable)
+            return;
         auto* device = deviceManager.getCurrentAudioDevice();
         if (device == nullptr || dynamic_cast<vsh::PlaceholderDevice*> (device) != nullptr)
             return; // not connected: keep what it was
+        // The recorded device was switched to another format (by Sidebar or in the sound settings): opened
+        // again from scratch, so nothing of the old format is left.
+        if (auto* direct = dynamic_cast<vsh::DirectDevice*> (device); direct != nullptr && direct->sourceChanged())
+        {
+            deviceManager.closeAudioDevice();
+            deviceManager.restartLastAudioDevice();
+            device = deviceManager.getCurrentAudioDevice();
+            detectedSpeakers = -1;      // sets up the channels again as well
+            if (device == nullptr || dynamic_cast<vsh::PlaceholderDevice*> (device) != nullptr)
+                return;
+        }
         AudioDeviceManager::AudioDeviceSetup setup;
         deviceManager.getAudioDeviceSetup (setup);
         int found = 0;
@@ -3990,6 +4085,8 @@ private:
             found = 0;
         if (found == detectedSpeakers)
             return;
+        if (detectedSpeakers >= 0)
+            formatRefused = false;      // changed in the system: that counts
         detectedSpeakers = found;
 
         // All channels of the format have to be recorded (after 5.1, the last two of 7.1 were off).
@@ -4723,6 +4820,7 @@ private:
 
     Array<Component::SafePointer<DialogWindow>> dialogs;
     PropertiesFile& cache;                    // plugin list and crash guard, no settings
+    devicenames::Memory deviceMemory { cache };
     std::unique_ptr<PropertySet> settings;    // everything a save state holds
     File currentStateFile;                    // none: not saved in a save state
     std::vector<states::Info> stateList;
@@ -4769,6 +4867,7 @@ private:
     uint32 volumeTargetFailingSince = 0; // when setting the headphones' volume began to fail (0: it works)
     bool volumeTakeOverHeadphones = false; // set when the switch is turned on by hand
     int volumeHoldTicks = 0;
+    bool formatRefused = false, settingUpCable = false;     // see chooseFormat
     int detectedSpeakers = 0; // the input format read from the recorded device, 0: chosen by hand
    #if JUCE_WINDOWS
     std::unique_ptr<AudioIODeviceType> wasapiNames; // render device names, for the virtual cable's playback side
@@ -4846,10 +4945,12 @@ public:
     const String getApplicationVersion() override { return JUCE_APPLICATION_VERSION_STRING; }
     // The plugin scan starts this program a second time (see PluginScanThread).
     static bool isScanProcess() { return getCommandLineParameterArray()[0] == scanPluginArg; }
-    bool moreThanOneInstanceAllowed() override    { return isScanProcess(); }
+    bool moreThanOneInstanceAllowed() override    { return isScanProcess() || getCommandLineParameterArray().contains (vsh::AsioCheck::argument); }
 
     void initialise (const String&) override
     {
+        if (vsh::AsioCheck::runIfCopy (getCommandLineParameterArray())) // looks for an ASIO interface (see AsioCheck.h)
+            return;
         if (isScanProcess())
         {
             const auto args = getCommandLineParameterArray();
@@ -4860,6 +4961,7 @@ public:
        #if VSH_ASAN
         setAsanReportFolder (File::getSpecialLocation (File::userDesktopDirectory).getFullPathName().toStdString());
        #endif
+        lookAndFeel.suffixFor = [] (const String& name) { return vsh::DirectAudioType::isStopped (name) ? String (" (STOPPED)") : String(); };
         LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
         states::migrateFromHeadTrackingHost(); // files of version 2.x (Head Tracking Host) -> new names
         cache = states::openCache();

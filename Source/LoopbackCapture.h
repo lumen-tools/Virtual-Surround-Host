@@ -22,6 +22,14 @@ struct Format
     int channels = 0;
     double sampleRate = 0.0;
     int periodFrames = 0;   // the device's processing period
+    int sampleBits = 0;
+    bool isFloat = false;
+
+    // Another program (or the sound settings) switched the device to another format.
+    bool differsFrom (const Format& other) const
+    {
+        return channels != other.channels || sampleRate != other.sampleRate || sampleBits != other.sampleBits || isFloat != other.isFloat;
+    }
 };
 
 // Format of a playback device's mix. False if the device is not found.

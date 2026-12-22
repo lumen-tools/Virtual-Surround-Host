@@ -40,7 +40,7 @@ Games / music / video (7.1)
   aggregate device. It keeps both devices in sync (clock drift correction), so there are no
   clicks after a few minutes of playback.
 - **Volume keys work:** the system volume (keys, slider) controls your headphones.
-- **Up to 7.1.4 input**, free channel routing and a one-click fix for swapped Windows surrounds.
+- **Up to 7.1 input**, free channel routing and a one-click fix for swapped Windows surrounds.
 - **Save states:** keep complete setups as single files – e.g. per headphone, with or without head
   tracking – and pick one as the default that every start uses.
 - **Portable:** a single EXE (Windows) or app (Mac); save states are stored next to it.
@@ -253,9 +253,9 @@ hangs during the scan is marked **(skipped by scan)** and can still be loaded by
 installing new plugins, choose **Rescan plugins** at the end of the list.
 Choose **(none - headphone correction only)** to use the app purely as a headphone EQ.
 
-**Input and channels.** The format list sets what is played: **Auto** (what your cable is
-set up for), **Stereo**, **5.1**, **7.1** or **7.1.4**. If more channels come in than are played, VSH mixes
-them in, so the cable can stay on 7.1. *Channels* lets you route any device input to any plugin channel:
+**Input and channels.** The format list shows what your cable is set up for: **Stereo**, **5.1** or **7.1**.
+Choosing another one sets the cable up in the system as well (a running game may have to be restarted to
+notice). For headphones, take 7.1. If a plugin takes fewer channels, VSH mixes the others in. *Channels* lets you route any device input to any plugin channel:
 *Standard* is right for almost everything; *Side/Rear swapped* is for sources that send the side and
 rear surrounds the other way round (e.g. some older games). *Custom* is any other routing.
 [Live Meter](https://github.com/lumen-tools/Live-Meter) shows the routing below its bars while VSH

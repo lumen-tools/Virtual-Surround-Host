@@ -73,6 +73,28 @@ public:
     int getDefaultScrollbarWidth() override { return 10; }
     juce::Font getComboBoxFont (juce::ComboBox&) override { return ui::font (14.5f); }
     juce::Font getTextButtonFont (juce::TextButton&, int) override { return ui::font (14.5f, 1); }
+    // Text behind a device name in lists, such as "(STOPPED)": only drawn, the names stay as they are.
+    std::function<juce::String (const juce::String&)> suffixFor;
+    juce::String shown (const juce::String& text) const { return suffixFor ? text + suffixFor (text) : text; }
+
+    void drawPopupMenuItem (juce::Graphics& g, const juce::Rectangle<int>& area, bool separator, bool active, bool highlighted, bool ticked,
+                            bool subMenu, const juce::String& text, const juce::String& shortcut, const juce::Drawable* icon, const juce::Colour* colour) override
+    {
+        LookAndFeel_V4::drawPopupMenuItem (g, area, separator, active, highlighted, ticked, subMenu, shown (text), shortcut, icon, colour);
+    }
+    void getIdealPopupMenuItemSize (const juce::String& text, bool separator, int standardHeight, int& width, int& height) override
+    {
+        LookAndFeel_V4::getIdealPopupMenuItemSize (shown (text), separator, standardHeight, width, height);
+    }
+    void drawLabel (juce::Graphics& g, juce::Label& label) override
+    {
+        if (dynamic_cast<juce::ComboBox*> (label.getParentComponent()) == nullptr || shown (label.getText()) == label.getText())
+            return LookAndFeel_V4::drawLabel (g, label);
+        g.setColour (label.findColour (juce::Label::textColourId));
+        g.setFont (getLabelFont (label));
+        g.drawFittedText (shown (label.getText()), getLabelBorderSize (label).subtractedFrom (label.getLocalBounds()), label.getJustificationType(), 1, 0.7f);
+    }
+
     juce::Font getPopupMenuFont() override { return ui::font (15.0f); }
 
     void drawComboBox (juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox& box) override
