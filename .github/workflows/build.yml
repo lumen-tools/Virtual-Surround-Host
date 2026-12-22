@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      mac:
+        description: Mac to build on
+        default: macos-26-intel
 
 permissions:
   contents: write
@@ -17,7 +21,7 @@ jobs:
           - os: windows-latest
             artifact: VirtualSurroundHost-Windows
           # Intel Macs are assigned at once, Apple silicon ones often not at all. The app is universal either way.
-          - os: macos-26-intel
+          - os: ${{ inputs.mac || 'macos-26-intel' }}
             artifact: VirtualSurroundHost-macOS
     runs-on: ${{ matrix.os }}
     steps:
