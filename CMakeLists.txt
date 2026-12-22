@@ -157,7 +157,13 @@ endif()
 file(READ "${CMAKE_CURRENT_BINARY_DIR}/AutoEq-LICENSE.txt" text)
 file(APPEND "${VSH_NOTICES}" "\n==============================================================================\nAutoEq headphone profiles (MIT)\n==============================================================================\n\n${text}\n")
 
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/OFL.txt" text)
+file(APPEND "${VSH_NOTICES}" "\n==============================================================================\nHanken Grotesk typeface (SIL Open Font License 1.1)\n==============================================================================\n\n${text}\n")
+
 juce_add_binary_data(VirtualSurroundHostData SOURCES
+    assets/fonts/HankenGrotesk_400Regular.ttf
+    assets/fonts/HankenGrotesk_500Medium.ttf
+    assets/fonts/HankenGrotesk_600SemiBold.ttf
     "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
     "${CMAKE_CURRENT_SOURCE_DIR}/icon.png"
     "${VSH_NOTICES}"

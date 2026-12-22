@@ -17,6 +17,7 @@
 #include "SaveStates.h"
 
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <vector>
 
@@ -168,7 +169,7 @@ inline std::vector<AudioBuffer<float>> readPreset (AudioFormatReader& reader, St
 
 class Surround;
 
-class SurroundEditor : public AudioProcessorEditor
+class SurroundEditor : public AudioProcessorEditor, private ListBoxModel, private Timer
 {
 public:
     explicit SurroundEditor (Surround& p);
@@ -177,12 +178,21 @@ public:
     void refresh();
 
 private:
+    int getNumRows() override { return (int) list.size(); }
+    void paintListBoxItem (int row, Graphics& g, int w, int h, bool selected) override;
+    void selectedRowsChanged (int row) override;
+    MouseCursor getMouseCursorForRow (int) override { return MouseCursor::PointingHandCursor; }
+    void timerCallback() override;
+    Rectangle<int> planArea() const { return getLocalBounds().withTrimmedRight (listWidth); }
+
+    static constexpr int listWidth = 250;
     Surround& surround;
-    Label title, roomLabel, note, status;
-    ComboBox roomBox;
+    ListBox roomList;
     TextButton importButton { "Import HeSuVi preset..." };
     std::vector<Room> list;
     std::unique_ptr<FileChooser> chooser;
+    String message;
+    std::array<float, 8> shown {};      // smoothed levels, 0..1: the seven speakers and the sub
 };
 
 class Surround : public AudioPluginInstance
@@ -200,6 +210,10 @@ public:
 
     String getRoom() const { return room; }
     String getRoomError() const { return roomError; }
+
+    // For the picture: is a speaker (or the sub, index numSpeakers) fed, and its peak since the last call.
+    bool hasSpeaker (int s) const { return (s == numSpeakers ? lfeChannel : speakerChannel[(size_t) s]) >= 0; }
+    float takeLevel (int s)       { return levels[(size_t) s].exchange (0.0f); }
 
     // Loads a room (on the message thread; the audio keeps running and switches when it is ready).
     bool setRoom (const String& id)
@@ -317,6 +331,8 @@ public:
             const int ch = speakerChannel[(size_t) s];
             if (! isPositiveAndBelow (ch, buffer.getNumChannels()))
                 continue;
+            if (const float peak = buffer.getMagnitude (ch, 0, n); peak > levels[(size_t) s].load())
+                levels[(size_t) s] = peak;
             scratch.copyFrom (0, 0, buffer, ch, 0, n);
             scratch.copyFrom (1, 0, buffer, ch, 0, n);
             dsp::AudioBlock<float> block (scratch.getArrayOfWritePointers(), 2, (size_t) n);
@@ -331,6 +347,9 @@ public:
         auto* right = sum.getWritePointer (1);
         const bool hasLfe = isPositiveAndBelow (lfeChannel, buffer.getNumChannels());
         const float* lfeIn = hasLfe ? buffer.getReadPointer (lfeChannel) : nullptr;
+        if (hasLfe)
+            if (const float peak = buffer.getMagnitude (lfeChannel, 0, n); peak > levels[numSpeakers].load())
+                levels[numSpeakers] = peak;
         for (int i = 0; i < n; ++i)
         {
             const float bass = lfeIn != nullptr ? lfe.processSample (lfeIn[i]) : 0.0f;
@@ -415,6 +434,7 @@ private:
     std::array<dsp::Convolution, numSpeakers> convolutions;
     std::array<int, numSpeakers> speakerChannel { 0, 1, 2, 6, 7, 4, 5 };
     int lfeChannel = 3;
+    std::array<std::atomic<float>, numSpeakers + 1> levels {};
     dsp::IIR::Filter<float> lfe;
     AudioBuffer<float> scratch, sum;
     float limiterGain = 1.0f, limiterRelease = 0.9998f;
@@ -425,25 +445,14 @@ private:
 
 inline SurroundEditor::SurroundEditor (Surround& p) : AudioProcessorEditor (p), surround (p)
 {
-    title.setText ("Headphone Surround", dontSendNotification);
-    title.setFont (FontOptions (20.0f, Font::bold));
-    addAndMakeVisible (title);
-
-    roomLabel.setText ("Room", dontSendNotification);
-    addAndMakeVisible (roomLabel);
-    addAndMakeVisible (roomBox);
-    roomBox.onChange = [this]
-    {
-        const int i = roomBox.getSelectedItemIndex();
-        if (isPositiveAndBelow (i, (int) list.size()) && list[(size_t) i].id != surround.getRoom())
-        {
-            surround.setRoom (list[(size_t) i].id);
-            surround.updateHostDisplay(); // counts as a change of the plugin (save state not saved yet)
-            refresh();
-        }
-    };
+    addAndMakeVisible (roomList);
+    roomList.setModel (this);
+    roomList.setRowHeight (36);
+    roomList.setColour (ListBox::backgroundColourId, Colours::transparentBlack);
+    roomList.setTitle ("Room");
 
     addAndMakeVisible (importButton);
+    importButton.setTooltip ("Add your own rooms in the HeSuVi format (WAV files with 7 or 14 channels).");
     importButton.onClick = [this]
     {
         // A plain local first: MSVC does not take "this" inside the inner lambda's capture.
@@ -464,59 +473,161 @@ inline SurroundEditor::SurroundEditor (Surround& p) : AudioProcessorEditor (p), 
                                       safe->surround.updateHostDisplay();
                                   }
                                   safe->refresh();
-                                  safe->status.setText (skipped.isEmpty() ? String()
-                                                            : "Not a HeSuVi preset: " + skipped.joinIntoString (", "),
-                                                        dontSendNotification);
+                                  if (! skipped.isEmpty())
+                                      safe->message = "Not a HeSuVi preset: " + skipped.joinIntoString (", ");
+                                  safe->repaint();
                               });
     };
 
-    note.setText ("Binaural rooms in the HeSuVi format: a 7.1 speaker setup in a real room, for headphones. "
-                  "Head tracking has no effect here: the rooms are fixed recordings. "
-                  "For head tracking, choose a plugin that can turn the sound (e.g. APL Virtuoso).",
-                  dontSendNotification);
-    note.setJustificationType (Justification::topLeft);
-    note.setMinimumHorizontalScale (1.0f);
-    addAndMakeVisible (note);
-
-    status.setJustificationType (Justification::topLeft);
-    addAndMakeVisible (status);
-
-    setSize (560, 200);
+    setSize (820, 600);
     refresh();
+    startTimerHz (30);
 }
 
 inline void SurroundEditor::refresh()
 {
     list = rooms();
-    roomBox.clear (dontSendNotification);
-    int selected = 0;
+    roomList.updateContent();
     for (int i = 0; i < (int) list.size(); ++i)
-    {
-        roomBox.addItem (list[(size_t) i].name, i + 1);
         if (list[(size_t) i].id == surround.getRoom())
-            selected = i + 1;
-    }
-    roomBox.setSelectedId (selected, dontSendNotification);
-    status.setText (surround.getRoomError(), dontSendNotification);
+            roomList.selectRow (i, false, true);
+    message = surround.getRoomError();
+    repaint();
 }
 
+inline void SurroundEditor::selectedRowsChanged (int row)
+{
+    if (! isPositiveAndBelow (row, (int) list.size()) || list[(size_t) row].id == surround.getRoom())
+        return;
+    surround.setRoom (list[(size_t) row].id);
+    surround.updateHostDisplay(); // counts as a change of the plugin (save state not saved yet)
+    message = surround.getRoomError();
+    repaint();
+}
+
+inline void SurroundEditor::paintListBoxItem (int row, Graphics& g, int w, int h, bool selected)
+{
+    if (! isPositiveAndBelow (row, (int) list.size()))
+        return;
+    if (selected)
+    {
+        g.setColour (ui::accent.withAlpha (0.18f));
+        g.fillRoundedRectangle (Rectangle<int> (w, h).toFloat().reduced (0.0f, 1.0f), 7.0f);
+    }
+    g.setColour (selected ? ui::label : ui::label.withAlpha (0.82f));
+    g.setFont (ui::font (15.0f, selected ? 2 : 0));
+    g.drawText (list[(size_t) row].name, 12, 0, w - 18, h, Justification::centredLeft);
+}
+
+inline void SurroundEditor::timerCallback()
+{
+    bool changed = false;
+    for (int s = 0; s <= numSpeakers; ++s)
+    {
+        const float peak = surround.takeLevel (s);
+        const float target = peak > 0.001f ? jlimit (0.0f, 1.0f, (Decibels::gainToDecibels (peak) + 54.0f) / 54.0f) : 0.0f;
+        auto& v = shown[(size_t) s];
+        float next = v + (target - v) * (target > v ? 0.6f : 0.14f);
+        if (next < 0.004f) next = 0.0f;
+        changed = changed || std::abs (next - v) > 0.002f;
+        v = next;
+    }
+    if (changed && isShowing())
+        repaint (planArea());
+}
+
+// The room from above: the listener in the middle, the speakers around, each sending waves towards
+// the listener that light up with its level.
 inline void SurroundEditor::paint (Graphics& g)
 {
-    g.fillAll (getLookAndFeel().findColour (ResizableWindow::backgroundColourId));
+    g.fillAll (ui::window);
+    const auto plan = planArea().toFloat();
+    String name;
+    for (auto& r : list)
+        if (r.id == surround.getRoom())
+            name = r.name;
+    g.setColour (ui::label);
+    g.setFont (ui::font (26.0f, 2));
+    g.drawText (name, plan.reduced (32, 0).withTrimmedTop (24).withHeight (34), Justification::centredLeft);
+    g.setFont (ui::font (14.0f));
+    g.setColour (message.isNotEmpty() ? ui::yellow : ui::secondary);
+    g.drawFittedText (message.isNotEmpty() ? message : String ("A recorded room for headphones. It stays fixed when you turn your head."),
+                      plan.reduced (32, 0).withTrimmedTop (57).withHeight (22).toNearestInt(), Justification::centredLeft, 1, 0.8f);
+
+    const Point<float> c (plan.getCentreX(), plan.getY() + 90.0f + (plan.getHeight() - 90.0f) * 0.5f - 4.0f);
+    const float radius = jmin (plan.getWidth() * 0.5f - 74.0f, (plan.getHeight() - 90.0f) * 0.5f - 46.0f);
+    if (radius < 60.0f)
+        return;
+    g.setColour (ui::separator);
+    g.drawEllipse (Rectangle<float> (radius * 2, radius * 2).withCentre (c), 1.0f);
+
+    static const char* names[] { "Left", "Right", "Center", "Rear left", "Rear right", "Side left", "Side right", "Sub" };
+    static const float angles[] { -30, 30, 0, -146, 146, -90, 90, 60 };
+    for (int s = 0; s <= numSpeakers; ++s)
+    {
+        const bool used = surround.hasSpeaker (s);
+        const float level = used ? shown[(size_t) s] : 0.0f;
+        const float a = degreesToRadians (angles[s]);
+        const Point<float> p (c.x + radius * std::sin (a), c.y - radius * std::cos (a));
+
+        // waves: arcs around the speaker, opening towards the listener
+        for (int w = 0; w < 5 && used; ++w)
+        {
+            const float lit = jlimit (0.0f, 1.0f, level * 5.0f - (float) w);
+            if (lit <= 0.0f)
+                break;
+            Path arc;
+            const float d = 27.0f + 13.0f * (float) w;
+            arc.addCentredArc (p.x, p.y, d, d, a + MathConstants<float>::pi, -0.52f, 0.52f, true);
+            g.setColour (ui::accent.withAlpha (lit * (0.95f - 0.15f * (float) w)));
+            g.strokePath (arc, PathStrokeType (3.0f - 0.3f * (float) w, PathStrokeType::curved, PathStrokeType::rounded));
+        }
+
+        // the speaker, turned to the listener
+        const auto turn = AffineTransform::rotation (a, p.x, p.y);
+        const auto body = ! used ? ui::field.withAlpha (0.5f) : ui::field.interpolatedWith (ui::accent, 0.12f + 0.55f * level);
+        Path box, cone;
+        if (s == numSpeakers)
+        {
+            box.addRoundedRectangle (p.x - 15.0f, p.y - 15.0f, 30.0f, 30.0f, 5.0f);
+            cone.addEllipse (p.x - 8.0f, p.y - 8.0f, 16.0f, 16.0f);
+        }
+        else
+        {
+            box.addRoundedRectangle (p.x - 17.0f, p.y - 12.0f, 34.0f, 21.0f, 4.0f);
+            cone.addRoundedRectangle (p.x - 11.0f, p.y + 9.0f, 22.0f, 4.0f, 2.0f);
+        }
+        g.setColour (body);
+        g.fillPath (box, turn);
+        g.setColour (used ? ui::label.withAlpha (0.65f + 0.35f * level) : ui::separator);
+        g.fillPath (cone, turn);
+
+        const Point<float> t (c.x + (radius + 31.0f) * std::sin (a), c.y - (radius + 31.0f) * std::cos (a));
+        g.setFont (ui::font (13.0f, 1));
+        g.setColour (used ? ui::secondary : ui::separator.brighter (0.2f));
+        const bool atSide = std::abs (std::sin (a)) > 0.95f;
+        g.drawText (names[s], Rectangle<float> (84, 18).withCentre (atSide ? Point<float> (p.x, p.y + 31.0f) : t), Justification::centred, false);
+    }
+
+    // the listener from above, facing the center speaker
+    g.setColour (ui::field.brighter (0.25f));
+    g.fillEllipse (Rectangle<float> (92, 34).withCentre (c.translated (0, 7.0f)));
+    Path nose;
+    nose.addTriangle (c.x - 7.0f, c.y - 22.0f, c.x + 7.0f, c.y - 22.0f, c.x, c.y - 33.0f);
+    g.setColour (ui::label);
+    g.fillPath (nose);
+    g.fillEllipse (Rectangle<float> (44, 50).withCentre (c));
+    g.setColour (ui::accent.darker (0.25f));
+    g.fillRoundedRectangle (Rectangle<float> (50, 7).withCentre (c), 3.5f);
+    for (float side : { -1.0f, 1.0f })
+        g.fillRoundedRectangle (Rectangle<float> (11, 27).withCentre (c.translated (side * 26.0f, 0)), 5.0f);
 }
 
 inline void SurroundEditor::resized()
 {
-    auto r = getLocalBounds().reduced (16, 12);
-    title.setBounds (r.removeFromTop (28));
-    r.removeFromTop (8);
-    auto row = r.removeFromTop (28);
-    roomLabel.setBounds (row.removeFromLeft (60));
-    importButton.setBounds (row.removeFromRight (190));
-    row.removeFromRight (8);
-    roomBox.setBounds (row);
-    r.removeFromTop (10);
-    note.setBounds (r.removeFromTop (54));
-    status.setBounds (r);
+    auto r = getLocalBounds().removeFromRight (listWidth).reduced (0, 22).withTrimmedRight (22);
+    importButton.setBounds (r.removeFromBottom (32));
+    r.removeFromBottom (12);
+    roomList.setBounds (r);
 }
 } // namespace builtin

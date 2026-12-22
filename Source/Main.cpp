@@ -14,6 +14,7 @@
 #include "TrayMenu.h"
 #include "SaveStates.h"
 #include "NativeClip.h"
+#include "Look.h"
 #include "BuiltinSurround.h"
 #include "AutoEqData.h"
 
@@ -42,11 +43,11 @@ const std::array<const char*, 3> axisNames { "Yaw", "Pitch", "Roll" };
 const std::array<float, 3> fallbackRange { 180.0f, 90.0f, 90.0f }; // +/- degrees if the plugin text can't be parsed
 const std::array<bool, 3> defaultInvert { false, false, false };
 
-const Colour green (0xff1f9d55);
-const Colour amber (0xffd4a017);
-const Colour red   (0xffd64545);
+const Colour green (0xff63d6a6);
+const Colour amber (0xfff3c659);
+const Colour red   (0xfff27b69);
 const Colour grey  (0xff8a8a8a);
-const Colour panel (0xff262626);
+const Colour panel (0xff1a2632);
 
 // Channel routing that puts side before back (Windows sends 7.1 as L R C LFE back back side side).
 const char* const swapSideRear = "0,1,2,3,6,7,4,5";
@@ -745,19 +746,6 @@ private:
 
 //==============================================================================
 // Apple-style palette (dark appearance).
-namespace ui
-{
-const Colour window    (0xff1e1e1e);
-const Colour group     (0xff2a2a2a);
-const Colour separator (0xff3a3a3c);
-const Colour label     (0xfff2f2f2);
-const Colour secondary (0xffa1a1a6);
-const Colour accent    (0xff0a84ff);
-const Colour green     (0xff30d158);
-const Colour yellow    (0xffffd60a);
-const Colour red       (0xffff453a);
-}
-
 // Twelve input level meters (green, yellow, red), fed with peak values from the audio thread.
 class LevelMeters : public Component, private Timer
 {
@@ -770,30 +758,33 @@ public:
 
     void paint (Graphics& g) override
     {
-        auto r = getLocalBounds().toFloat();
-        const float labelH = 14.0f, gap = 4.0f;
-        const float barW = (r.getWidth() - gap * (numMeters - 1)) / numMeters;
-        auto bars = r.withTrimmedBottom (labelH + 2.0f);
-        for (int i = 0; i < numMeters; ++i)
+        const int count = jlimit (1, numMeters, names.size());
+        const auto r = getLocalBounds().toFloat();
+        const float labelH = 16.0f, step = r.getWidth() / (float) count, w = jmin (18.0f, step - 6.0f);
+        const auto place = [] (float level) { return jlimit (0.0f, 1.0f, (Decibels::gainToDecibels (level, -60.0f) + 60.0f) / 60.0f); };
+        for (int i = 0; i < count; ++i)
         {
-            const float x = r.getX() + i * (barW + gap);
-            const bool active = i < names.size();
-            Rectangle<float> bar (x, bars.getY(), barW, bars.getHeight());
-            g.setColour (ui::separator.withAlpha (active ? 1.0f : 0.4f));
-            g.fillRoundedRectangle (bar, 2.0f);
-            if (active && display[(size_t) i] > 0.0f)
+            const Rectangle<float> bar (r.getX() + step * ((float) i + 0.5f) - w * 0.5f, r.getY(), w, r.getHeight() - labelH - 3.0f);
+            g.setColour (ui::field);
+            g.fillRoundedRectangle (bar, 3.0f);
+            const float level = place (display[(size_t) i]), top = place (held[(size_t) i]);
+            const bool hot = held[(size_t) i] >= 0.99f;
+            if (level > 0.0f)
             {
-                // -60 dB .. 0 dB
-                const float db = Decibels::gainToDecibels (display[(size_t) i], -60.0f);
-                const float level = jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f);
-                auto fill = bar.withTop (bar.getBottom() - bar.getHeight() * level);
-                g.setColour (ui::accent);
-                g.fillRoundedRectangle (fill, 2.0f);
+                const auto fill = bar.withTop (bar.getBottom() - bar.getHeight() * level);
+                g.setGradientFill ({ hot ? ui::red : ui::accent, 0, bar.getY(), ui::accent.withAlpha (0.45f), 0, bar.getBottom(), false });
+                g.fillRoundedRectangle (fill, 3.0f);
             }
-            g.setColour (active ? ui::secondary : ui::secondary.withAlpha (0.35f));
-            g.setFont (FontOptions (10.0f));
-            g.drawText (active ? names[i] : String (i + 1), (int) x - 4, (int) (r.getBottom() - labelH),
-                        (int) barW + 8, (int) labelH, Justification::centred);
+            if (top > 0.0f)
+            {
+                g.setColour (hot ? ui::red : ui::label.withAlpha (0.85f));
+                g.fillRect (bar.getX(), bar.getBottom() - bar.getHeight() * top, w, 2.0f);
+            }
+            g.setColour (level > 0.0f ? ui::label : ui::secondary);
+            g.setFont (ui::font (11.5f, 1));
+            if (i < names.size())
+                g.drawText (names[i], Rectangle<float> (step, labelH).withCentre ({ bar.getCentreX(), r.getBottom() - labelH * 0.5f }),
+                            Justification::centred, false);
         }
     }
 
@@ -802,11 +793,18 @@ private:
     {
         if (! takePeak || ! isShowing())
             return;
-        for (int i = 0; i < numMeters; ++i)
-            display[(size_t) i] = jmax (takePeak (i), display[(size_t) i] * 0.93f); // slow, calm release
+        const auto now = Time::getMillisecondCounter();
+        for (size_t i = 0; i < (size_t) numMeters; ++i)
+        {
+            const float peak = takePeak ((int) i);
+            display[i] = jmax (peak, display[i] * 0.90f); // slow, calm release
+            if (peak >= held[i] || now - heldSince[i] > 1500) { held[i] = peak; heldSince[i] = now; }
+        }
         repaint();
     }
 
+    std::array<float, numMeters> held {};
+    std::array<uint32, numMeters> heldSince {};
     std::array<float, numMeters> display {};
 };
 
@@ -1405,12 +1403,14 @@ public:
         sidebar.addChildComponent (detailLabel2);
         for (auto* l : { &statusLabel, &statusLabel2 })
         {
-            l->setFont (FontOptions (14.0f, Font::bold));
+            l->setFont (ui::font (15.0f, 2));
+            l->setMinimumHorizontalScale (0.8f);
             l->setColour (Label::textColourId, ui::label);
         }
         for (auto* l : { &detailLabel, &detailLabel2 })
         {
-            l->setFont (FontOptions (12.0f));
+            l->setFont (ui::font (13.0f));
+            l->setMinimumHorizontalScale (0.85f);
             l->setColour (Label::textColourId, ui::secondary);
             l->setJustificationType (Justification::topLeft);
         }
@@ -1461,6 +1461,20 @@ public:
             setStartWithWindows (autostartButton.getToggleState());
         };
        #endif
+        // Rarely needed settings, folded away (remembered for every save state).
+        sidebar.addAndMakeVisible (moreButton);
+        moreButton.getProperties().set ("link", "more");
+        moreButton.setToggleState (cache.getBoolValue ("showMoreSettings", false), dontSendNotification);
+        moreButton.onClick = [this]
+        {
+            moreButton.setToggleState (! moreButton.getToggleState(), dontSendNotification);
+            cache.setValue ("showMoreSettings", moreButton.getToggleState());
+            resized();
+        };
+        for (auto* b : { &browseButton, &channelsButton, &aboutButton })
+            b->getProperties().set ("link", "left");
+        for (auto* b : { &autoEqSearchButton, &exitButton, &audioButton })
+            b->getProperties().set ("link", "right");
         sidebar.addAndMakeVisible (exitButton);
         exitButton.setTooltip ("Quit Virtual Surround Host.");
         exitButton.onClick = [] { JUCEApplication::getInstance()->systemRequestedQuit(); };
@@ -1490,6 +1504,7 @@ public:
         {
             engine.setSpeakerSimulation (speakerSimButton.getToggleState());
             settings->setValue ("speakerSim", speakerSimButton.getToggleState());
+            resized();
         };
 
         sidebar.addAndMakeVisible (channelsButton);
@@ -1539,7 +1554,7 @@ public:
         trackingButton.getProperties().set ("switch", true);
         trackingButton.setTooltip ("Off: stops listening for head tracking, frees the port and sets Yaw/Pitch/Roll to 0 degrees.");
         trackingButton.setToggleState (settings->getBoolValue ("headTracking", false), dontSendNotification);
-        trackingButton.onClick = [this] { setHeadTracking (trackingButton.getToggleState()); };
+        trackingButton.onClick = [this] { setHeadTracking (trackingButton.getToggleState()); resized(); };
 
         // Row 3: which plugin parameter is yaw / pitch / roll
         for (size_t i = 0; i < 3; ++i)
@@ -1635,7 +1650,6 @@ public:
         indicatorButton.onClick = [this]
         {
             settings->setValue ("headIndicator", indicatorButton.getToggleState());
-            headIndicator.setVisible (indicatorButton.getToggleState());
             resized();
         };
         sidebar.addChildComponent (headIndicator);
@@ -2214,174 +2228,191 @@ public:
     void paint (Graphics& g) override
     {
         g.fillAll (ui::window);
-        g.setColour (ui::separator);
-        g.drawVerticalLine (sidebarWidth, 0.0f, (float) getHeight());
+        if (editor == nullptr)
+        {
+            g.setColour (ui::secondary);
+            g.setFont (ui::font (17.0f));
+            g.drawText ("Choose a plugin on the left.", getLocalBounds().withTrimmedLeft (sidebarWidth), Justification::centred);
+        }
     }
 
     void paintSidebar (Graphics& g)
     {
-        g.fillAll (ui::window);
-        for (auto& r : sidebarGroups)
+        g.fillAll (ui::group);
+        g.setColour (ui::separator);
+        for (auto& r : rowSeparators)
+            g.fillRect (r);
+
+        // The signal path: a line from the sound that comes in, through the plugin, to the headphones.
+        if (pathNodes.size() > 1)
         {
-            g.setColour (ui::group);
-            g.fillRoundedRectangle (r.toFloat(), 10.0f);
+            for (size_t i = 0; i + 1 < pathNodes.size(); ++i)
+            {
+                const auto a = pathNodes[i].first, b = pathNodes[i + 1].first;
+                g.setColour (ui::accent.withAlpha (0.55f));
+                g.fillRect (Rectangle<float> (a.x - 1.0f, a.y + 8.0f, 2.0f, b.y - a.y - 16.0f));
+            }
+            for (auto& [p, on] : pathNodes)
+            {
+                g.setColour (on ? ui::accent : ui::secondary);
+                if (on)
+                    g.fillEllipse (Rectangle<float> (11.0f, 11.0f).withCentre (p));
+                else
+                    g.drawEllipse (Rectangle<float> (10.0f, 10.0f).withCentre (p), 2.0f);
+            }
         }
         for (auto& t : sidebarTexts)
         {
-            g.setColour (t.header || t.note ? ui::secondary : ui::label);
-            g.setFont (t.header ? FontOptions (11.0f, Font::bold) : t.note ? FontOptions (11.0f) : FontOptions (13.0f));
-            g.drawText (t.text, t.area, Justification::centredLeft);
+            g.setColour (t.note ? ui::secondary : ui::label);
+            g.setFont (t.header ? ui::font (17.0f, 2) : t.note ? ui::font (13.0f) : ui::font (14.5f));
+            g.drawFittedText (t.text, t.area, Justification::centredLeft, 1, 0.8f);
         }
-        // row separators inside groups
-        g.setColour (ui::separator);
-        for (auto& r : rowSeparators)
-            g.drawHorizontalLine (r.getY(), (float) r.getX(), (float) r.getRight());
     }
 
-    // Lays out the sidebar as grouped rows: label left, control right.
+    // Lays out the sidebar: save state and status, then the signal path, then what is needed rarely.
     int layoutSidebar (int width)
     {
         sidebarTexts.clear();
-        sidebarGroups.clear();
         rowSeparators.clear();
-        const int pad = 14, rowH = 34, inset = 12;
-        int y = 14;
+        pathNodes.clear();
+        const int pad = 20, rowH = 32, indent = 26;
+        int y = 16;
 
-        auto status = Rectangle<int> (pad, y, width - 2 * pad, 22);
-        statusDot.setBounds (status.removeFromLeft (18));
-        statusLabel.setBounds (status);
-        y += 22;
-        detailLabel.setBounds (pad, y, width - 2 * pad, 34);
-        y += 42;
+        {
+            auto r = Rectangle<int> (pad, y, width - 2 * pad, 30);
+            stateMenuButton.setBounds (r.removeFromRight (34));
+            r.removeFromRight (6);
+            stateSaveButton.setBounds (r.removeFromRight (58));
+            r.removeFromRight (6);
+            stateBox.setBounds (r);
+            y += 44;
+        }
+        auto placeStatus = [&] (Dot& dot, Label& title, Label& detail)
+        {
+            auto r = Rectangle<int> (pad, y, width - 2 * pad, 22);
+            dot.setBounds (r.removeFromLeft (14));
+            title.setBounds (r.withTrimmedLeft (4));
+            detail.setBounds (pad + 18, y + 21, width - 2 * pad - 18, 36);
+            y += 60;
+        };
+        placeStatus (statusDot, statusLabel, detailLabel);
         if (secondStatusShown)
+            placeStatus (statusDot2, statusLabel2, detailLabel2);
+
+        const auto rule = [&] { rowSeparators.push_back ({ pad, y, width - 2 * pad, 1 }); y += 16; };
+        const auto text = [&] (Rectangle<int> area, const String& t, bool header, bool note = false) { sidebarTexts.push_back ({ area, t, header, note }); };
+        rule();
+
+        // ----- the signal path
+        const auto node = [&] (const String& title, bool on)
         {
-            auto second = Rectangle<int> (pad, y, width - 2 * pad, 22);
-            statusDot2.setBounds (second.removeFromLeft (18));
-            statusLabel2.setBounds (second);
+            pathNodes.push_back ({ { (float) pad + 6.0f, (float) y + 14.0f }, on });
+            auto r = Rectangle<int> (pad + indent, y, width - 2 * pad - indent, 28);
+            y += 30;
+            text (r, title, true);
+            return r;
+        };
+        const auto line = [&] (int h) { auto r = Rectangle<int> (pad + indent, y, width - 2 * pad - indent, h); y += h; return r; };
+
+        {
+            auto r = node ("Sound in", shownInput.isNotEmpty());
+            audioButton.setBounds (r.removeFromRight (130));
+            text (line (20), shownInput.isNotEmpty() ? shownInput : String ("No device chosen"), false, true);
+            y += 8;
+            layoutBox.setBounds (line (30));
+            channelsButton.setBounds (line (30));
+            y += 6;
+            meters.names = pluginChannelNames();
+            meters.setBounds (line (82));
             y += 22;
-            detailLabel2.setBounds (pad, y, width - 2 * pad, 34);
-            y += 42;
         }
-
-        Rectangle<int> group;
-        auto beginGroup = [&] (const String& title)
         {
-            sidebarTexts.push_back ({ { pad + 4, y, width - 2 * pad, 18 }, title, true });
-            y += 20;
-            group = { pad, y, width - 2 * pad, 0 };
-        };
-        auto endGroup = [&]
-        {
-            group.setBottom (y);
-            sidebarGroups.push_back (group);
+            auto r = node ("Plugin", speakerSimButton.getToggleState() && plugin != nullptr);
+            speakerSimButton.setBounds (r.removeFromRight (44));
+            y += 4;
+            pluginBox.setBounds (line (30));
+            browseButton.setBounds (line (30));
             y += 14;
-        };
-        auto row = [&] (const String& label, int labelWidth = 110) -> Rectangle<int>
-        {
-            if (y > group.getY())
-                rowSeparators.push_back ({ group.getX() + inset, y, group.getWidth() - inset, 1 });
-            auto r = Rectangle<int> (group.getX() + inset, y, group.getWidth() - 2 * inset, rowH);
-            if (label.isNotEmpty())
-                sidebarTexts.push_back ({ r.removeFromLeft (labelWidth), label, false });
-            y += rowH;
-            return r.reduced (0, 4);
-        };
-        // A row with a small second line under the label (for a short hint).
-        auto row2 = [&] (const String& label, const String& note) -> Rectangle<int>
-        {
-            const int h = rowH + 12;
-            if (y > group.getY())
-                rowSeparators.push_back ({ group.getX() + inset, y, group.getWidth() - inset, 1 });
-            auto r = Rectangle<int> (group.getX() + inset, y, group.getWidth() - 2 * inset, h);
-            auto text = r.withTrimmedRight (50).reduced (0, 5);
-            sidebarTexts.push_back ({ text.removeFromTop (text.getHeight() / 2 + 2), label, false });
-            sidebarTexts.push_back ({ text, note, false, true });
-            y += h;
-            return r.reduced (0, 4);
-        };
-        auto switchArea = [] (Rectangle<int> r) { return r.removeFromRight (44); };
-
-        beginGroup ("SAVE STATE");
-        stateBox.setBounds (row (""));
-        {
-            auto r = row ("");
-            stateSaveButton.setBounds (r.removeFromLeft (r.getWidth() / 2 - 3));
-            r.removeFromLeft (6);
-            stateMenuButton.setBounds (r);
         }
-        endGroup();
-
-        beginGroup ("PLUGIN");
-        pluginBox.setBounds (row (""));
         {
-            auto r = row ("");
-            browseButton.setBounds (r.removeFromLeft (r.getWidth() / 2 - 3));
-            r.removeFromLeft (6);
-            audioButton.setBounds (r);
+            node ("Headphones", shownOutput.isNotEmpty());
+            text (line (20), shownOutput.isNotEmpty() ? shownOutput : String ("No device chosen"), false, true);
+            y += 6;
+            auto r = line (rowH);
+            autoEqButton.setBounds (r.removeFromRight (44));
+            text (r, "Headphone correction", false);
+            r = line (24);
+            autoEqSearchButton.setBounds (r.removeFromRight (76));
+            autoEqNameLabel.setBounds (r.withTrimmedLeft (-4));
+            y += 16;
         }
-        layoutBox.setBounds (row ("Input"));
-        channelsButton.setBounds (row ("Channels"));
-        foldButton.setBounds (switchArea (row ("Mix 7.1 rear into 5.1", 200)));
-        reconnectButton.setBounds (switchArea (row2 ("Auto-reconnect audio device", "(disable when you use FlexASIO)")));
-        zoomBox.setBounds (row ("Plugin zoom"));
-        endGroup();
+        rule();
 
-       #if JUCE_WINDOWS
-        beginGroup ("FLEXASIO");
-        startSoundButton.setBounds (switchArea (row ("FlexASIO start sound", 200)));
-        endGroup();
-       #endif
+        // ----- rows: label left, control right
+        const auto row = [&] (const String& title) { auto r = Rectangle<int> (pad, y, width - 2 * pad, rowH); y += rowH + 2; text (r.withTrimmedRight (50), title, false); return r; };
+        const auto toggle = [&] (const String& title, ToggleButton& b) { b.setBounds (row (title).removeFromRight (44)); };
 
-        beginGroup ("HEAD TRACKING");
-        trackingButton.setBounds (switchArea (row ("Head tracking", 200)));
-        portEditor.setBounds (row ("OSC port").removeFromRight (80));
-        const char* axes[] = { "Yaw", "Pitch", "Roll" };
+        toggle ("Head tracking", trackingButton);
+        const bool tracking = trackingButton.getToggleState();
+        portEditor.setVisible (tracking);
+        indicatorButton.setVisible (tracking);
+        headIndicator.setVisible (tracking && indicatorButton.getToggleState());
         for (size_t i = 0; i < 3; ++i)
         {
-            auto r = row (axes[i], 48);
-            invertButtons[i].setBounds (r.removeFromRight (70));
-            r.removeFromRight (6);
-            axisBoxes[i].setBounds (r);
+            axisBoxes[i].setVisible (tracking);
+            invertButtons[i].setVisible (tracking);
         }
-        indicatorButton.setBounds (switchArea (row ("Head indicator", 200)));
-        if (indicatorButton.getToggleState())
+        if (tracking)
         {
-            headIndicator.setBounds (group.getX() + inset, y, group.getWidth() - 2 * inset, 92);
-            y += 96;
+            portEditor.setBounds (row ("OSC port").removeFromRight (80).reduced (0, 2));
+            for (size_t i = 0; i < 3; ++i)
+            {
+                auto r = row (axisNames[i]);
+                sidebarTexts.back().area.setWidth (46);
+                r.removeFromLeft (48);
+                invertButtons[i].setBounds (r.removeFromRight (76));
+                r.removeFromRight (6);
+                axisBoxes[i].setBounds (r.reduced (0, 1));
+            }
+            toggle ("Show head position", indicatorButton);
+            if (indicatorButton.getToggleState())
+            {
+                headIndicator.setBounds (pad, y, width - 2 * pad, 92);
+                y += 98;
+            }
         }
-        endGroup();
+        y += 4;
+        rule();
 
-        beginGroup ("OUTPUT");
-        speakerSimButton.setBounds (switchArea (row ("Speaker simulation", 200)));
-        volumeFollowButton.setBounds (switchArea (row ("Volume keys control output", 200)));
-        autoEqButton.setBounds (switchArea (row ("Headphone correction", 200)));
+        y -= 6;
+        moreButton.setBounds (pad, y, width - 2 * pad, rowH);
+        y += rowH + 4;
+        const bool more = moreButton.getToggleState();
+        for (auto* c : std::initializer_list<Component*> { &volumeFollowButton, &foldButton, &reconnectButton, &zoomBox, &startSoundButton, &trayButton, &autostartButton })
+            c->setVisible (more);
+        if (more)
         {
-            auto r = row ("");
-            autoEqSearchButton.setBounds (r.removeFromRight (64));
-            r.removeFromRight (6);
-            autoEqNameLabel.setBounds (r);
+            toggle ("Volume keys control output", volumeFollowButton);
+            toggle ("Mix 7.1 rear into 5.1", foldButton);
+            toggle ("Auto-reconnect audio device", reconnectButton);
+           #if JUCE_WINDOWS
+            toggle ("FlexASIO start sound", startSoundButton);
+           #endif
+            toggle ("Minimize to " + trayName, trayButton);
+           #if JUCE_WINDOWS
+            toggle ("Start with Windows in tray", autostartButton);
+           #elif JUCE_MAC
+            toggle ("Start at login in menu bar", autostartButton);
+           #endif
+            zoomBox.setBounds (row ("Plugin zoom").removeFromRight (100).reduced (0, 1));
+            y += 6;
         }
-        endGroup();
-
-        beginGroup ("INPUT LEVELS");
-        meters.names = pluginChannelNames();
-        meters.setBounds (group.getX() + inset, y + 10, group.getWidth() - 2 * inset, 96);
-        y += 116;
-        endGroup();
-
-        beginGroup ("GLOBAL");
-        trayButton.setBounds (switchArea (row ("Minimize to " + trayName, 200)));
-       #if JUCE_WINDOWS
-        autostartButton.setBounds (switchArea (row ("Start with Windows in tray", 200)));
-       #elif JUCE_MAC
-        autostartButton.setBounds (switchArea (row ("Start at login in menu bar", 200)));
-       #endif
-        exitButton.setBounds (row (""));
-        endGroup();
-
-        aboutButton.setBounds (pad, y, width - 2 * pad, 28);
-        y += 40;
-
+        {
+            auto r = Rectangle<int> (pad, y, width - 2 * pad, 28);
+            exitButton.setBounds (r.removeFromRight (60));
+            aboutButton.setBounds (r.removeFromLeft (150));
+            y += 40;
+        }
         return y;
     }
 
@@ -2410,7 +2441,7 @@ public:
         sidebarViewport.setBounds (area.removeFromLeft (sidebarWidth));
         const int contentWidth = sidebarWidth - (sidebarViewport.isVerticalScrollBarShown() ? sidebarViewport.getScrollBarThickness() : 0);
         sidebar.setSize (contentWidth, layoutSidebar (contentWidth));
-        area.removeFromLeft (1);
+        sidebar.repaint();
         viewport.setBounds (area);
         layoutPluginArea();
     }
@@ -2421,7 +2452,7 @@ private:
     void updateSize()
     {
         const int wantW = sidebarWidth + 1 + (editor != nullptr ? editor->getWidth() : 600);
-        const int wantH = jmax (680, editor != nullptr ? editor->getHeight() : 0);
+        const int wantH = jmax (760, editor != nullptr ? editor->getHeight() : 0);
 
         auto screen = Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea;
         if (auto* top = getTopLevelComponent(); top != nullptr && top->isOnDesktop())
@@ -3781,10 +3812,25 @@ private:
             deviceManager.getAudioDeviceSetup (setup);
             String route = setup.inputDeviceName == setup.outputDeviceName || setup.inputDeviceName.isEmpty()
                          ? device->getName() : setup.inputDeviceName + arrow + setup.outputDeviceName;
-            detail = (trackingNeeded ? "Tracker " + String (rate) + "/s" + sep : String()) + route
-                   + sep + "buffer " + String (block);
+            ignoreUnused (route);
+            detail = (trackingNeeded ? "Head tracker " + String (rate) + "/s, " : String()) + "buffer " + String (block);
+            statusLabel.setTooltip ("Sample rate, input format and delay from the input to your headphones");
             if (trackingNeeded && now - pluginLoadedTime < 20000)
                 detail = "Turn off the plugin's own head tracking input (e.g. Virtuoso: Manual).";
+        }
+
+        {
+            AudioDeviceManager::AudioDeviceSetup shown;
+            deviceManager.getAudioDeviceSetup (shown);
+            const bool open = deviceManager.getCurrentAudioDevice() != nullptr;
+            const String in = open ? (shown.inputDeviceName.isNotEmpty() ? shown.inputDeviceName : String()).replace (" [Loopback]", "") : String();
+            const String out = open ? shown.outputDeviceName : String();
+            if (in != shownInput || out != shownOutput)
+            {
+                shownInput = in;
+                shownOutput = out;
+                resized();
+            }
         }
 
         statusDot.colour = c;
@@ -4021,9 +4067,9 @@ private:
             settings->setValue ("autoeqEnabled", false);
         }
         engine.getHeadphoneEq().setProfile (profile, autoEqButton.getToggleState());
-        autoEqNameLabel.setText (profile.isEmpty() ? String ("(none chosen)") : eqName(), dontSendNotification);
+        autoEqNameLabel.setText (profile.isEmpty() ? String ("No headphones chosen") : eqName(), dontSendNotification);
         autoEqNameLabel.setColour (Label::textColourId, profile.isEmpty() ? ui::secondary : ui::label);
-        autoEqNameLabel.setTooltip (profile.isEmpty() ? "No headphone correction chosen - click \"Edit...\"."
+        autoEqNameLabel.setTooltip (profile.isEmpty() ? "No headphone correction chosen - click \"Choose...\"."
                                                       : eqName() + ": " + String ((int) profile.bands.size())
                                                             + " filters, preamp " + String (profile.preampDb, 1) + " dB");
     }
@@ -4553,7 +4599,7 @@ private:
         void paint (Graphics& g) override
         {
             g.setColour (colour);
-            g.fillEllipse (getLocalBounds().toFloat().withSizeKeepingCentre (12.0f, 12.0f));
+            g.fillEllipse (getLocalBounds().toFloat().withSizeKeepingCentre (10.0f, 10.0f));
         }
     };
 
@@ -4575,7 +4621,7 @@ private:
     bool pluginBaselineSettled = false;
     static constexpr int noStatesId = 9999;
     ComboBox stateBox;
-    TextButton stateSaveButton { "Save" }, stateMenuButton { "More..." };
+    TextButton stateSaveButton { "Save" }, stateMenuButton { "..." };
     HostDeviceManager deviceManager;
     AudioPluginFormatManager formatManager;
     HostEngine engine;
@@ -4640,7 +4686,7 @@ private:
     Label routingLabel;
     ToggleButton trackingButton, autoEqButton;
     Label autoEqNameLabel;
-    TextButton autoEqSearchButton { "Edit..." };
+    TextButton autoEqSearchButton { "Choose..." };
     SidebarContent sidebar;
     Viewport sidebarViewport;
     Component pluginHolder, scrollSpace;
@@ -4652,15 +4698,15 @@ private:
     std::array<float, 3> lastAngles {};
     struct SidebarText { Rectangle<int> area; String text; bool header; bool note = false; };
     std::vector<SidebarText> sidebarTexts;
-    std::vector<Rectangle<int>> sidebarGroups, rowSeparators;
-    static constexpr int sidebarWidth = 320;
-    Rectangle<int> cards[3];
-    static constexpr int captionWidth = 112;
+    std::vector<Rectangle<int>> rowSeparators;
+    static constexpr int sidebarWidth = 340;
     std::vector<int> inputMap; // device input channel for each plugin input channel, -1 = off
     String routingMode { "standard" }; // standard, swapped or custom (see applyInputMap)
     TextButton browseButton { "Browse..." }, audioButton { "Audio settings..." }, aboutButton { "About & licenses" };
     ToggleButton trayButton, autostartButton;
-    TextButton exitButton { "Exit" };
+    TextButton exitButton { "Exit" }, moreButton { "More settings" };
+    String shownInput, shownOutput;                    // device names in the signal path
+    std::vector<std::pair<Point<float>, bool>> pathNodes; // the dots of the signal path; true: on
     TextEditor portEditor;
     std::array<Label, 3> axisLabels;
     std::array<ComboBox, 3> axisBoxes;
@@ -4670,56 +4716,6 @@ private:
     TooltipWindow tooltips { this };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
-};
-
-//==============================================================================
-// Dark look; toggle buttons marked with the "switch" property are drawn as on/off switches.
-class HostLookAndFeel : public LookAndFeel_V4
-{
-public:
-    HostLookAndFeel()
-        : LookAndFeel_V4 (LookAndFeel_V4::ColourScheme (0xff1e1e1e, 0xff2c2c2e, 0xff2c2c2e, 0xff3a3a3c, 0xfff2f2f2,
-                                                        0xff0a84ff, 0xffffffff, 0xff0a84ff, 0xfff2f2f2))
-    {
-       #if JUCE_WINDOWS
-        setDefaultSansSerifTypefaceName ("Segoe UI");
-       #elif JUCE_MAC
-        setDefaultSansSerifTypefaceName ("Helvetica Neue");
-       #endif
-        setColour (TextButton::buttonColourId, Colour (0xff3a3a3c));
-        setColour (ComboBox::backgroundColourId, Colour (0xff3a3a3c));
-        setColour (ComboBox::outlineColourId, Colours::transparentBlack);
-        setColour (TextEditor::backgroundColourId, Colour (0xff3a3a3c));
-        setColour (TextEditor::outlineColourId, Colours::transparentBlack);
-        setColour (ToggleButton::tickColourId, ui::accent);
-        setColour (ScrollBar::thumbColourId, Colour (0xff5a5a5e));
-    }
-
-    int getDefaultScrollbarWidth() override { return 10; }
-    Font getComboBoxFont (ComboBox&) override { return FontOptions (13.0f); }
-    Font getTextButtonFont (TextButton&, int) override { return FontOptions (13.0f); }
-    Font getPopupMenuFont() override { return FontOptions (13.0f); }
-
-    void drawToggleButton (Graphics& g, ToggleButton& b, bool highlighted, bool down) override
-    {
-        if (! b.getProperties()["switch"])
-        {
-            LookAndFeel_V4::drawToggleButton (g, b, highlighted, down);
-            return;
-        }
-        const bool on = b.getToggleState(), enabled = b.isEnabled();
-        auto bounds = b.getLocalBounds().toFloat();
-        auto track = bounds.removeFromLeft (38.0f).withSizeKeepingCentre (38.0f, 20.0f);
-        g.setColour ((on ? ui::green : Colour (0xff48484a)).withMultipliedAlpha (enabled ? 1.0f : 0.45f));
-        g.fillRoundedRectangle (track, 10.0f);
-        const float knob = 16.0f;
-        const float x = on ? track.getRight() - knob - 2.0f : track.getX() + 2.0f;
-        g.setColour (Colours::white.withAlpha (! enabled ? 0.35f : highlighted ? 1.0f : 0.92f));
-        g.fillEllipse (x, track.getCentreY() - knob * 0.5f, knob, knob);
-        g.setColour (b.findColour (ToggleButton::textColourId).withMultipliedAlpha (enabled ? 1.0f : 0.5f));
-        g.setFont (FontOptions (14.0f));
-        g.drawText (b.getButtonText(), bounds.withTrimmedLeft (8.0f), Justification::centredLeft);
-    }
 };
 
 //==============================================================================
