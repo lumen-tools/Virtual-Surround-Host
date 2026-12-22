@@ -1,4 +1,8 @@
-## What's new in 3.5.2
+## What's new in 3.5.3
+
+- **Channels:** the numbers follow the speakers, so *Standard* reads 1 to 8 on Windows as well, and *Side/Rear swapped* shows side on 7/8 and rear on 5/6. Before, it was the other way round, because Windows itself sends the rear pair first. The sound is the same.
+
+## New in 3.5.2
 
 - **Live Meter shows the output as well:** VSH tells it where the sound goes; Live Meter 1.2.0 shows it below the measured device.
 

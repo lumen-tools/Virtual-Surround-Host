@@ -65,6 +65,18 @@ const char* const standardRouting = "";
 const char* const swappedRouting  = swapSideRear;
 #endif
 
+// The numbers in the Channels window follow the speakers (5/6 side, 7/8 rear), so Standard reads 1 to 8 on
+// both systems. Windows itself sends the rear pair first; that order only exists in the stored routing.
+// Turns a device channel into the shown one and back.
+inline int shownChannel (int channel)
+{
+   #if JUCE_WINDOWS
+    if (channel >= 4 && channel < 8)
+        return channel < 6 ? channel + 2 : channel - 2;
+   #endif
+    return channel;
+}
+
 // While VSH runs, it tells other programs (Live Meter) its channel routing and the device it
 // records: a small text file in the user folder, refreshed every two seconds and deleted on exit.
 // Readers treat a file older than a few seconds as "VSH is not running" (e.g. after a crash).
@@ -4022,7 +4034,13 @@ private:
     int effectiveSource (int pluginChannel) const
     {
         const bool noRearPair = detectedSpeakers == 2 || detectedSpeakers == 6;
-        return noRearPair && routingMode != "custom" ? pluginChannel : sourceFor (pluginChannel);
+        if (! noRearPair)
+            return sourceFor (pluginChannel);
+        if (routingMode != "custom")
+            return pluginChannel;
+        // The shown number counts: with 5.1, channel 5 is the fifth one that arrives.
+        const int shown = shownChannel (sourceFor (pluginChannel));
+        return shown < detectedSpeakers ? shown : sourceFor (pluginChannel);
     }
 
     // The format chosen in the list (1 = stereo, 2 = 5.1, 3 = 7.1): the cable is set up for it in the system,
@@ -4211,8 +4229,15 @@ private:
                 addAndMakeVisible (label);
                 auto* box = boxes.add (new ComboBox());
                 box->addItem ("Off", 1);
-                for (int i = 0; i < jmax (inputs.size(), channels.size()); ++i)
-                    box->addItem (String (i + 1) + (i < inputs.size() ? " - " + inputs[i] : String (" (not active)")), i + 2);
+                const int count = jmax (inputs.size(), channels.size(), 8);
+                const bool straight = owner.detectedSpeakers == 2 || owner.detectedSpeakers == 6; // see effectiveSource
+                for (int number = 0; number < count; ++number)
+                {
+                    const int i = shownChannel (number), device = straight ? number : i;
+                    // A cable's own names ("IN 4") only repeat the number, in the order of the system.
+                    const auto name = device < inputs.size() && ! inputs[device].startsWith ("IN ") ? " - " + inputs[device] : String();
+                    box->addItem (String (number + 1) + name + (device < inputs.size() ? "" : " (not active)"), i + 2);
+                }
                 box->setSelectedId (owner.sourceFor (ch) + 2, dontSendNotification);
                 box->onChange = [this, ch, box] { owner.setSource (ch, box->getSelectedId() - 2); };
                 addAndMakeVisible (box);
