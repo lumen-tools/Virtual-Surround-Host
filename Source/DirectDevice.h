@@ -348,10 +348,16 @@ public:
             callback->audioDeviceStopped();
     }
 
+    // Unplugged while it plays: many ASIO drivers report nothing, they just stop asking for sound.
+    bool asioStalled() const
+    {
+        const auto last = lastOutputCall.load();    // read first: the audio thread may set a newer one meanwhile
+        return playing && isAsioOutput() && juce::Time::getMillisecondCounter() - last > 3000;
+    }
+
     bool isPlaying() override
     {
-        // Unplugged while it plays: many ASIO drivers report nothing, they just stop asking for sound.
-        if (playing && isAsioOutput() && juce::Time::getMillisecondCounter() - lastOutputCall.load() > 3000)
+        if (asioStalled())
             return false;
         return playing && output->isPlaying() && (! inputOpen || input->isPlaying());
     }
@@ -793,9 +799,12 @@ public:
     void checkAsio (bool onlyStopped)
     {
        #if JUCE_WINDOWS
-        // Opening other drivers over and over can disturb the one that is playing.
-        if (onlyStopped && ! asioToken.expired())
+        // Opening other drivers can disturb the one that is playing (and the check of it would have to wait for them).
+        if (! asioToken.expired())
+        {
+            updateStopped();
             return;
+        }
         StringArray drivers;
         for (auto& n : asioOutputs)
             if (! asioInUse (n) && ! check.isFresh (driverOf (n))
@@ -810,11 +819,19 @@ public:
        #endif
     }
 
-    // The interface stopped asking for sound, or its driver did not open.
+    // Its driver did not open.
     void asioFailed (const String& name)
     {
         check.set (driverOf (name), AsioCheck::stopped);
         refusedAt = Time::getMillisecondCounter();
+        updateStopped();
+        MessageManager::callAsync ([this, alive = std::weak_ptr<int> (aliveToken)] { if (! alive.expired()) callDeviceChangeListeners(); });
+    }
+
+    // The interface was unplugged while it played (its device is closed already): shown as stopped and looked for.
+    void asioUnplugged (const String& name)
+    {
+        check.set (driverOf (name), AsioCheck::stopped);
         updateStopped();
         MessageManager::callAsync ([this, alive = std::weak_ptr<int> (aliveToken)] { if (! alive.expired()) callDeviceChangeListeners(); });
     }
@@ -868,7 +885,7 @@ public:
             if (! asioInUse (outputName) && ! check.isFresh (driverOf (outputName)))
             {
                 check.set (driverOf (outputName), AsioCheck::unknown);
-                check.request ({ driverOf (outputName) });
+                check.request ({ driverOf (outputName) }, true);
                 return new PlaceholderDevice (outputName, inputName, getTypeName(), wantedRate, wantedBufferSize);
             }
             if (asio != nullptr)

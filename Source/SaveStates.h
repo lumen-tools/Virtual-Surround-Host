@@ -200,10 +200,10 @@ inline void migrateOldSettings (PropertiesFile& cache)
         old.setValue ("oscPort", 9000);
     if (! old.getBoolValue ("pitchConvention2", false))
     {
-        for (auto& key : old.getAllProperties().getAllKeys())
+        for (auto& key : StringArray (old.getAllProperties().getAllKeys()))   // a copy: the loop changes them
             if (key.endsWith (".invertPitch"))
                 old.setValue (key, ! old.getBoolValue (key));
-        for (auto& key : old.getAllProperties().getAllKeys())
+        for (auto& key : StringArray (old.getAllProperties().getAllKeys()))   // a copy: the loop changes them
             if (key.endsWith (".paramPitch") || key.endsWith (".state"))
             {
                 const auto prefix = key.upToLastOccurrenceOf (".", false, false);
@@ -239,7 +239,7 @@ inline void migrateOldSettings (PropertiesFile& cache)
     if (id.isNotEmpty())
     {
         const auto prefix = "plugin." + id.removeCharacters (" .") + ".";
-        for (auto& key : old.getAllProperties().getAllKeys())
+        for (auto& key : StringArray (old.getAllProperties().getAllKeys()))   // a copy: the loop changes them
             if (key.startsWith (prefix))
                 state.setValue ("plugin." + key.substring (prefix.length()), old.getValue (key));
     }

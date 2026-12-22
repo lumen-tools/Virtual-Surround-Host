@@ -47,14 +47,22 @@ public:
         return false;
     }
 
-    // Checks these drivers in the background, the first one first.
-    void request (const juce::StringArray& drivers)
+    // Checks these drivers in the background, the first one first. waitedFor: before those already in the queue.
+    void request (const juce::StringArray& drivers, bool waitedFor = false)
     {
         {
             const juce::ScopedLock sl (lock);
             for (auto& d : drivers)
-                if (! isWrapper (d) && ! queue.contains (d) && d != current)
-                    queue.add (d);
+                if (! isWrapper (d) && d != current)
+                {
+                    if (waitedFor)
+                    {
+                        queue.removeString (d);
+                        queue.insert (0, d);
+                    }
+                    else
+                        queue.addIfNotAlreadyThere (d);
+                }
             if (queue.isEmpty())
                 return;
         }

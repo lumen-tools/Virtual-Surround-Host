@@ -397,7 +397,11 @@ public:
         {
             const String wanted = state.getProperty ("room", defaultRoom);
             if (! setRoom (wanted))
+            {
+                const auto why = roomError;
                 setRoom (defaultRoom);
+                roomError = why;            // the window tells that another room plays
+            }
         }
     }
 

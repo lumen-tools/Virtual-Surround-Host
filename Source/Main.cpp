@@ -234,6 +234,9 @@ String loopbackFamily (const String& name)
 
 bool sameLoopback (const String& input, const String& output)
 {
+    // A playback device that is recorded hears itself only if VSH plays to that very device.
+    if (input.endsWith (" [Loopback]"))
+        return input.dropLastCharacters (11) == output;
     const auto family = loopbackFamily (input);
     return family.isNotEmpty() && family == loopbackFamily (output);
 }
@@ -1401,7 +1404,7 @@ public:
         addDefaultFormatsToManager (formatManager);
 
         // The first 3.5.4 kept the volumes of the outputs in the save state.
-        for (auto& key : settings->getAllProperties().getAllKeys())
+        for (auto& key : StringArray (settings->getAllProperties().getAllKeys()))   // a copy: the loop removes some
             if (key.startsWith ("outputVolume "))
             {
                 if (! cache.containsKey (key))
@@ -1577,8 +1580,21 @@ public:
                                        "the system volume takes over the volume of that output, so nothing gets loud.");
         volumeFollowButton.onClick = [this]
         {
-            settings->setValue ("volumeKeysFollow", volumeFollowButton.getToggleState());
-            updateVolumeDevices();
+            const bool on = volumeFollowButton.getToggleState();
+            const auto apply = [this, on]
+            {
+                volumeFollowButton.setToggleState (on, dontSendNotification);
+                settings->setValue ("volumeKeysFollow", on);
+                updateVolumeDevices();
+            };
+            if (on || ! vsh::DirectAudioType::isAsioName (volumeTarget))
+                return apply();
+            // An ASIO output has no volume of its own: without VSH's it plays at full level at once.
+            volumeFollowButton.setToggleState (true, dontSendNotification);
+            AlertWindow::showAsync (MessageBoxOptions::makeOptionsOkCancel (MessageBoxIconType::WarningIcon, "This gets loud",
+                                        "Without this switch, " + volumeTarget + " plays at full volume. Turn your interface or headphones down first.",
+                                        "Play at full volume", "Cancel", this),
+                                    [safe = SafePointer<MainComponent> (this), apply] (int result) { if (safe != nullptr && result == 1) apply(); });
         };
         volumeTimer.callback = [this] { followSystemVolume(); };
         clickTimer.callback = [this] { trackPluginInteraction(); };
@@ -1708,6 +1724,8 @@ public:
             loadBuiltin(); // the built-in Headphone Surround: also when nothing else is set as default
         else if (File::isAbsolutePath (lastPath) && File (lastPath).exists())
             loadPlugin (File (lastPath), settings->getValue ("pluginName"));
+        else if (lastPath.isNotEmpty())
+            lastError = "Plugin not found: " + lastPath;
         // Plugins are scanned once (first start) and afterwards only on "Rescan plugins", so
         // no plugin is opened in the background on a normal start.
         if (! safeMode && ! cache.getBoolValue ("pluginsScanned", false))
@@ -1738,6 +1756,7 @@ public:
         if (audioError.isNotEmpty() && waitingForDevice.isEmpty())
             lastError = "Audio device: " + audioError;
         audioInitialised = true;
+        startupTime = Time::getMillisecondCounter();
         audioStartTime = lastCallbackTime = Time::getMillisecondCounter();
         lastCallbackCount = engine.getCallbackCount();
         audioBaseline = audioStateText(); // the device as the save state opened it counts as saved
@@ -2528,7 +2547,7 @@ private:
 
     void forgetPluginSettings()
     {
-        for (auto& key : settings->getAllProperties().getAllKeys())
+        for (auto& key : StringArray (settings->getAllProperties().getAllKeys()))   // a copy: the loop removes some
             if (key.startsWith ("plugin."))
                 settings->removeValue (key);
     }
@@ -2541,11 +2560,12 @@ private:
             if (safe == nullptr)
                 return;
             safe->forgetPluginSettings();
+            safe->settings->setValue ("pluginPath", String());   // set again as soon as the new one is loaded
+            safe->settings->setValue ("pluginName", String());
             if (file == File())
             {
                 safe->unloadPlugin();
-                safe->settings->setValue ("pluginPath", String());
-                safe->settings->setValue ("pluginName", String());
+                safe->refreshPluginList();
                 safe->lastError = {};
                 safe->deviceManager.addAudioCallback (&safe->engine);
                 safe->engine.setMuted (safe->feedbackRisk);
@@ -2553,6 +2573,8 @@ private:
                 return;
             }
             safe->loadPlugin (file, name);
+            if (safe->plugin == nullptr)
+                safe->refreshPluginList();      // it did not load: none is shown, so every one can be chosen again
         });
         refreshPluginList(); // shows the current plugin until the new one is loaded
     }
@@ -3304,6 +3326,8 @@ private:
                     setWantedFormat (xml.get());
                     deviceManager.initialise (microphoneDenied ? 0 : 16, 16, xml.get(), false);
                 }
+                if (deviceManager.getCurrentAudioDevice() == nullptr)
+                    recovering = true;      // there, but it did not start: tried again (see audioWatchdog)
             }
             audioStartTime = lastCallbackTime = Time::getMillisecondCounter();
             deviceStoppedUnexpectedly = false;
@@ -3487,6 +3511,7 @@ private:
             volumeControl.setDevices (source.toStdString(), target.toStdString());
             volumeNeedsSync = true;
             volumeSyncTries = 0;
+            volumeMakeUp = 1.0f;
             volumeHoldTicks = 0;
             if (source.isNotEmpty() && target.isNotEmpty())
                 engine.setVolumeGains (1.0f, 0.0f);     // silent until the volume of this output is known
@@ -3558,6 +3583,16 @@ private:
         else
             volumeToKeepKey.clear();
 
+        // BlackHole turns its own sound down, VSH makes up for that. The volume was raised: VSH's part goes down first and
+        // the headphones follow at the next check, so nothing is loud for a moment in between.
+        const float makeUp = src.appliedToSignal && ! src.muted ? Decibels::decibelsToGain (-jmax (src.decibels, -60.0f)) : 1.0f;
+        if (volumeTargetWritable && makeUp < volumeMakeUp * 0.99f)
+        {
+            volumeMakeUp = makeUp;
+            engine.setVolumeGains (makeUp, 1.0f);
+            return;
+        }
+
         // At every check (10 times a second) the headphones are set to the system volume - writing
         // only changes something if it differs. So the volume is right from the start even if the
         // headphones did not accept it at the first attempt (e.g. not ready yet right after the
@@ -3580,14 +3615,12 @@ private:
 
         float inputGain = 1.0f, outputGain = 1.0f;
         if (volumeTargetWritable)
-        {
-            if (src.appliedToSignal && ! src.muted)
-                inputGain = Decibels::decibelsToGain (-jmax (src.decibels, -60.0f));
-        }
+            inputGain = makeUp;
         else if (noVolumeControl && ! src.appliedToSignal)
         {
             outputGain = src.muted ? 0.0f : Decibels::decibelsToGain (src.decibels, -100.0f);
         }
+        volumeMakeUp = inputGain;
         engine.setVolumeGains (inputGain, outputGain);
     }
 
@@ -3747,7 +3780,7 @@ private:
         }
 
         // Clear the startup crash flag once the app has been running for a while.
-        if (! startupCleared && now - audioStartTime > 8000)
+        if (! startupCleared && now - startupTime > 8000)
         {
             startupCleared = true;
             cache.setValue ("startupPending", false);
@@ -3757,6 +3790,17 @@ private:
         // A device that is not connected is not retried: it is opened when it appears.
         if (waitingForDevice.isNotEmpty() || settingUpCable)
             return;
+
+        // An ASIO interface that was unplugged: the same, VSH waits until it is back.
+        if (auto* direct = dynamic_cast<vsh::DirectDevice*> (device); direct != nullptr && direct->asioStalled() && now - audioStartTime >= 5000)
+        {
+            const auto name = deviceManager.getAudioDeviceSetup().outputDeviceName;
+            deviceManager.closeAudioDevice();
+            for (auto* type : deviceManager.getAvailableDeviceTypes())
+                if (auto* directType = dynamic_cast<vsh::DirectAudioType*> (type))
+                    directType->asioUnplugged (name);
+            return;
+        }
 
         const bool error   = engine.takeDeviceError();
         const bool inGrace = now - audioStartTime < 5000;          // device may still be starting
@@ -3799,10 +3843,12 @@ private:
         deviceManager.restartLastAudioDevice();
         if (deviceManager.getCurrentAudioDevice() == nullptr)
         {
-            // Fall back to the saved device setup - never to another device.
-            std::unique_ptr<XmlElement> saved (settings->getXmlValue ("audioDevice"));
-            setWantedFormat (saved.get());
-            deviceManager.initialise (microphoneDenied ? 0 : 16, 16, saved.get(), false);
+            // Once more from the chosen setup (also one that is not saved yet) - never another device.
+            if (auto wanted = wantedDeviceXml())
+            {
+                setWantedFormat (wanted.get());
+                deviceManager.initialise (microphoneDenied ? 0 : 16, 16, wanted.get(), false);
+            }
         }
        #if JUCE_WINDOWS
         deviceManager.flexAsioStart->suppressed = false;
@@ -3865,7 +3911,12 @@ private:
             updateRouting();
             updateInputFormat();
             publishStatus();
+            if (trackingButton.getToggleState() && ! oscConnected)
+                oscConnected = receiver.connect (currentPort);      // the program that used the port may be gone
             // Are stopped ASIO interfaces back? (While one is wanted, or a list of them may be open.)
+            for (int i = dialogs.size(); --i >= 0;)
+                if (dialogs.getReference (i) == nullptr)
+                    dialogs.remove (i);             // closed meanwhile
             if (waitingForDevice.isNotEmpty() || ! dialogs.isEmpty())
                 for (auto* type : deviceManager.getAvailableDeviceTypes())
                     if (auto* direct = dynamic_cast<vsh::DirectAudioType*> (type))
@@ -4111,7 +4162,8 @@ private:
             safe->deviceManager.restartLastAudioDevice();
             safe->detectedSpeakers = -1;
             safe->updateInputFormat();
-            safe->formatRefused = ! ok || safe->detectedSpeakers != want;
+            // (not open yet, an ASIO interface is looked for first: see updateInputFormat)
+            safe->formatRefused = ! ok || (safe->detectedSpeakers > 0 && safe->detectedSpeakers != want);
             safe->applyLayout();
             safe->resized();
         });
@@ -4183,6 +4235,8 @@ private:
         if (detectedSpeakers >= 0)
             formatRefused = false;      // changed in the system: that counts
         detectedSpeakers = found;
+        if (const int choice = settings->getIntValue ("formatChoice", 0); found == (choice == 1 ? 2 : choice == 2 ? 6 : choice == 3 ? 8 : -1))
+            formatRefused = false;
 
         // All channels of the format have to be recorded (after 5.1, the last two of 7.1 were off).
         if (found > 0 && setup.inputChannels.countNumberOfSetBits() < found && device->getInputChannelNames().size() >= found)
@@ -4344,12 +4398,11 @@ private:
 
         void applyPreset (std::vector<int> map)
         {
+            // All eight, also those a 5.1 plugin or cable has no row for.
+            owner.inputMap = std::move (map);
+            owner.applyInputMap();
             for (int ch = 0; ch < boxes.size(); ++ch)
-            {
-                const int src = ch < (int) map.size() ? map[(size_t) ch] : ch;
-                owner.setSource (ch, src);
-                boxes[ch]->setSelectedId (src + 2, dontSendNotification);
-            }
+                boxes[ch]->setSelectedId (owner.sourceFor (ch) + 2, dontSendNotification);
         }
 
         MainComponent& owner;
@@ -4977,6 +5030,7 @@ private:
     String volumeToKeepKey;      // a volume just set, see storeVolume()
     float volumeToKeep = 0.0f;
     int volumeToKeepTicks = 0;
+    float volumeMakeUp = 1.0f;   // the gain that undoes the cable's own volume, as it was set last
     int volumeHoldTicks = 0;
     bool formatRefused = false, settingUpCable = false;     // see chooseFormat
     int detectedSpeakers = 0; // the input format read from the recorded device, 0: chosen by hand
@@ -4996,7 +5050,7 @@ private:
     std::function<void()> onInputMuteChanged; // the open audio settings window, if any
     bool streamWasRunning = false, recovering = false;
     int restartAttempts = 0;
-    uint32 lastCallbackCount = 0, lastCallbackTime = 0, lastRestartAttempt = 0, audioStartTime = 0, lastReconnectShown = 0;
+    uint32 lastCallbackCount = 0, lastCallbackTime = 0, lastRestartAttempt = 0, audioStartTime = 0, lastReconnectShown = 0, startupTime = 0;
 
     OSCReceiver receiver;
     int currentPort = 0;
