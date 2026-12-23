@@ -24,6 +24,12 @@ Games / music / video (7.1)
 > **Formerly "Head Tracking Host" (HTH).** Version 3.0 renamed the app; everything works as before.
 > See [Updating from Head Tracking Host](#updating-from-head-tracking-host).
 
+<p align="center">
+  <img src="docs/images/screenshot.png" width="900" alt="Virtual Surround Host main window">
+  <br>
+  <sub>The main window with a 7.1 test signal.</sub>
+</p>
+
 ## Features
 
 - **System-wide virtual surround:** everything your computer plays goes through the plugin.
