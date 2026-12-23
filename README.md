@@ -81,6 +81,13 @@ VSH is **portable** on both systems: there is no installer. It creates files nex
 | Windows 10/11 | `VirtualSurroundHost.exe` | portable, own folder |
 | macOS (Apple Silicon and Intel) | `VirtualSurroundHost-macOS.zip` | portable app, own folder |
 
+**What portable means here:**
+
+- **Advantages:** no administrator rights, nothing to install; program, save states and imported rooms are in one folder, easy to back up or copy.
+- **Disadvantages:** you create the folder yourself; no entry in the Start menu or the list of installed apps; after moving the folder, start VSH once so that its autostart points to the new place.
+
+Nothing is missing compared with an installed program: VSH only processes sound and shows nothing over games, so fullscreen games make no difference.
+
 There is no Linux version; for SteamOS there is [Decky Headphone Surround](https://github.com/lumen-tools/Decky-Headphone-Surround).
 
 ### Windows
