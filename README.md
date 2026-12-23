@@ -72,17 +72,34 @@ Games / music / video (7.1)
 | `/SceneRotator/yaw`, `/SceneRotator/pitch`, `/SceneRotator/roll` | one angle per message, in degrees |
 | `/SceneRotator/ypr` | yaw, pitch, roll in one message, in degrees |
 
-## Download
+## Install
 
-Get the latest version from **[Releases](../../releases)**:
+VSH is **portable** on both systems: there is no installer. It creates files next to itself (a `Save States` folder, `Virtual Surround Host.cache`, and `Rooms` for imported presets), so **give it a folder of its own**. Get the latest version from **[Releases](../../releases/latest)**:
 
-| System | File |
-|---|---|
-| Windows 10/11 | `VirtualSurroundHost.exe` |
-| macOS | `VirtualSurroundHost-macOS.zip` |
+| System | File | Type |
+|---|---|---|
+| Windows 10/11 | `VirtualSurroundHost.exe` | portable, own folder |
+| macOS (Apple Silicon and Intel) | `VirtualSurroundHost-macOS.zip` | portable app, own folder |
 
-Put the program in **its own folder** – its save states are stored next to it. To update, just
-replace the EXE or app; your settings stay.
+There is no Linux version; for SteamOS there is [Decky Headphone Surround](https://github.com/lumen-tools/Decky-Headphone-Surround).
+
+### Windows
+
+1. **Create a folder for it**, e.g. `C:\Tools\Virtual Surround Host`, and move `VirtualSurroundHost.exe` into it. Not into *Program Files*: VSH cannot write there and would keep its files in `%APPDATA%\Virtual Surround Host` instead.
+2. Start it. The app is not commercially code-signed, so SmartScreen warns once: *More info → Run anyway*.
+3. Go on with [Setup on Windows](#setup-on-windows) (virtual audio device).
+
+### Mac
+
+1. Unzip the download.
+2. **Create a folder for it**, e.g. `/Applications/Virtual Surround Host`, and move `Virtual Surround Host.app` into it **before the first start**. Do not put the app directly into *Applications*, or its files end up there between your other apps. Do not start it from *Downloads* either: macOS then runs it from a hidden place, and VSH cannot store its files next to it.
+3. Open it once, then *System Settings → Privacy & Security → Open Anyway* (the app is not notarized).
+4. Go on with [Setup on macOS](#setup-on-macos) (virtual audio device and microphone permission).
+
+### Update and uninstall
+
+- **Update:** quit VSH and replace only the EXE or app in its folder. Your settings and save states stay.
+- **Uninstall:** turn off *Start with Windows* / *Start at login*, quit VSH and delete its folder (keep a copy of `Save States` if you may need it again). The virtual audio device is a separate program: choose your normal sound output again and uninstall it on its own.
 
 ### Updating from Head Tracking Host
 
@@ -102,11 +119,6 @@ Nothing is overwritten: if a file with the new name already exists, the old file
 that you can delete the old program (`HeadTrackingHost.exe` or `Head Tracking Host.app`).
 **Mac:** the app has a new name, so macOS asks once more for the microphone (and system audio)
 permission.
-
-The app is not commercially code-signed, so the system warns once:
-- **Windows:** SmartScreen → *More info* → *Run anyway*.
-- **macOS:** open it once, then *System Settings → Privacy & Security* → *Open Anyway*. Move the
-  app out of *Downloads* first (e.g. into its own folder).
 
 ## Setup on Windows
 
