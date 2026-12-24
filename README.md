@@ -57,7 +57,7 @@ Games / music / video (7.1)
 
 | | Windows 10/11 | macOS (Apple Silicon and Intel) |
 |---|---|---|
-| Virtual audio device | [VB-Audio HiFi-Cable](https://vb-audio.com/Cable/) | [BlackHole 16ch](https://existential.audio/blackhole/) |
+| Virtual audio device | [VB-Audio HiFi-Cable](https://vb-audio.com/Cable/#DownloadASIOBridge) | [BlackHole 16ch](https://existential.audio/blackhole/) |
 | Audio driver | none – built in (**VSH Direct**) | none – built in (**VSH Direct**) |
 | Plugin | none needed – **Headphone Surround (built-in)**; or any binaural / speaker simulation plugin as **VST3** | same |
 | Head tracker (optional) | anything that sends the **IEM SceneRotator** OSC format | same |
