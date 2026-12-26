@@ -1451,6 +1451,14 @@ public:
             l->setColour (Label::textColourId, ui::secondary);
             l->setJustificationType (Justification::topLeft);
         }
+        // The devices in use, once both are set up right (see updateDeviceLines).
+        for (auto* l : { &inputLine, &outputLine })
+        {
+            sidebar.addChildComponent (l);
+            l->setFont (ui::font (14.0f));
+            l->setMinimumHorizontalScale (0.8f);
+            l->setColour (Label::textColourId, ui::label);
+        }
 
         // Row 2: plugin, audio, port, input layout
         // (plugin label replaced by the card caption)
@@ -2361,6 +2369,15 @@ public:
         placeStatus (statusDot, statusLabel, detailLabel);
         if (secondStatusShown)
             placeStatus (statusDot2, statusLabel2, detailLabel2);
+        if (deviceLinesShown)
+        {
+            for (auto* l : { &inputLine, &outputLine })
+            {
+                l->setBounds (pad + 18, y, width - 2 * pad - 18, 20);
+                y += 22;
+            }
+            y += 10;
+        }
 
         const auto rule = [&] { rowSeparators.push_back ({ pad, y, width - 2 * pad, 1 }); y += 16; };
         const auto text = [&] (Rectangle<int> area, const String& t, bool header, bool note = false) { sidebarTexts.push_back ({ area, t, header, note }); };
@@ -2519,7 +2536,7 @@ private:
     void updateSize()
     {
         const int wantW = sidebarWidth + 1 + (editor != nullptr ? editor->getWidth() : 600);
-        const int wantH = jmax (760, editor != nullptr ? editor->getHeight() : 0);
+        const int wantH = jmax (820, editor != nullptr ? editor->getHeight() : 0);
 
         auto screen = Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea;
         if (auto* top = getTopLevelComponent(); top != nullptr && top->isOnDesktop())
@@ -4073,6 +4090,7 @@ private:
             }
         }
 
+        updateDeviceLines();
         statusDot.colour = c;
         statusDot.repaint();
         statusLabel.setText (status, dontSendNotification);
@@ -4093,6 +4111,46 @@ private:
             statusDot2.setVisible (second);
             statusLabel2.setVisible (second);
             detailLabel2.setVisible (second);
+            resized();
+        }
+    }
+
+    // "Input: ..." and "Output: ..." below the status, as plain information. Only while both are set up
+    // right: with a missing or wrong device, the status above says what to do, and nothing here contradicts it.
+    void updateDeviceLines()
+    {
+        String in, out;
+        if (auto xml = wantedDeviceXml())
+        {
+            in  = xml->getStringAttribute ("audioInputDeviceName");
+            out = xml->getStringAttribute ("audioOutputDeviceName");
+        }
+        else if (deviceManager.getCurrentAudioDevice() != nullptr)
+        {
+            const auto setup = deviceManager.getAudioDeviceSetup();
+            in  = setup.inputDeviceName;
+            out = setup.outputDeviceName;
+        }
+        // A device that is just being reopened, or stopped, is still the right one.
+        const bool open = deviceManager.getCurrentAudioDevice() != nullptr || recovering || deviceStoppedUnexpectedly;
+        const bool right = in.isNotEmpty() && out.isNotEmpty() && open
+                           && waitingForDevice.isEmpty() && missingWantedDevices().isEmpty()
+                           && ! microphoneDenied && ! feedbackRisk && ! inputMuted && routingRecorded.isEmpty();
+        if (right)
+        {
+            const auto show = [] (Label& label, const String& text)
+            {
+                label.setText (text, dontSendNotification);
+                label.setTooltip (text);    // long names are cut off
+            };
+            show (inputLine, "Input: " + in.replace (" [Loopback]", ""));
+            show (outputLine, "Output: " + out);
+        }
+        if (right != deviceLinesShown)
+        {
+            deviceLinesShown = right;
+            inputLine.setVisible (right);
+            outputLine.setVisible (right);
             resized();
         }
     }
@@ -5067,6 +5125,8 @@ private:
 
     Dot statusDot, statusDot2;
     Label statusLabel, detailLabel, statusLabel2, detailLabel2;
+    Label inputLine, outputLine;                       // see updateDeviceLines
+    bool deviceLinesShown = false;
     bool secondStatusShown = false;
     Label pluginLabel { {}, "Plugin" }, portLabel { {}, "OSC port" }, layoutLabel { {}, "Input" };
     ComboBox pluginBox, layoutBox;

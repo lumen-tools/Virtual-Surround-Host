@@ -1,4 +1,4 @@
-## What's new in 3.5.6
+## What's new in 3.5.7
 
-- **No more crackling with hard kicks** in the built-in Headphone Surround, at the same volume.
-- **Gain** for very loud presets.
+- **Input and Output are shown in the main window**, below the status, as soon as both devices are
+  set up right. Until then the status says what is missing or wrong, as before.
