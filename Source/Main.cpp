@@ -3955,10 +3955,13 @@ private:
         Colour c = green;
         String status, detail;
 
-        if (plugin == nullptr && safeMode)
+        if (safeMode && (plugin == nullptr || savedDevicesNotOpened()))
         {
             c = amber; status = "Safe start - the last start did not complete";
-            detail = "The saved audio device and plugin were not opened. Choose the save state again to load them - your settings are kept.";
+            const auto missing = savedDevicesMissing();
+            detail = missing.isEmpty()
+                       ? "The saved audio device and plugin were not opened. Choose the save state again to load them - your settings are kept."
+                       : "Not connected: " + missing.joinIntoString (", ") + ". Choose the save state again to load it.";
         }
         else if (recovering && restartAttempts >= 2 && now - lastCallbackTime > 4000)
         {
@@ -4078,7 +4081,7 @@ private:
         {
             AudioDeviceManager::AudioDeviceSetup shown;
             deviceManager.getAudioDeviceSetup (shown);
-            const bool open = deviceManager.getCurrentAudioDevice() != nullptr;
+            const bool open = deviceManager.getCurrentAudioDevice() != nullptr && ! savedDevicesNotOpened();
             const String in = open ? (shown.inputDeviceName.isNotEmpty() ? shown.inputDeviceName : String()).replace (" [Loopback]", "") : String();
             const String out = open ? shown.outputDeviceName : String();
             if (in != shownInput || out != shownOutput)
@@ -4114,30 +4117,56 @@ private:
         }
     }
 
+    // Safe start: the system's devices are open, not those of the save state (until others are chosen).
+    bool savedDevicesNotOpened() const
+    {
+        return safeMode && ! audioSettingsOpened && settings->containsKey ("audioDevice");
+    }
+
+    // Safe start: the devices of the save state that are not there. (Whether an ASIO interface is
+    // connected is not known here: that would mean opening its driver.)
+    StringArray savedDevicesMissing()
+    {
+        StringArray missing;
+        auto xml = settings->getXmlValue ("audioDevice");
+        if (xml == nullptr || audioSettingsOpened)
+            return missing;
+        for (auto* type : deviceManager.getAvailableDeviceTypes())
+            if (type->getTypeName() == xml->getStringAttribute ("deviceType"))
+                for (const bool isInput : { true, false })
+                {
+                    const auto name = xml->getStringAttribute (isInput ? "audioInputDeviceName" : "audioOutputDeviceName");
+                    if (name.isNotEmpty() && ! type->getDeviceNames (isInput).contains (name))
+                        missing.addIfNotAlreadyThere (name.replace (" [Loopback]", ""));
+                }
+        return missing;
+    }
+
     // "Input: ..." and "Output: ..." below the status, as plain information. Each only while its own
     // device is set up right: what is missing or wrong is said by the status above, and nothing here contradicts it.
     void updateDeviceLines()
     {
+        // Only devices that were chosen (save state or Audio settings). After a safe start, and with standard
+        // settings, the system's devices are open: nobody chose them, so they are not shown as if they were right.
         String in, out;
-        if (auto xml = wantedDeviceXml())
+        const bool chosen = audioSettingsOpened || (! safeMode && settings->containsKey ("audioDevice"));
+        if (auto xml = wantedDeviceXml(); xml != nullptr && chosen)
         {
             in  = xml->getStringAttribute ("audioInputDeviceName");
             out = xml->getStringAttribute ("audioOutputDeviceName");
-        }
-        else if (deviceManager.getCurrentAudioDevice() != nullptr)
-        {
-            const auto setup = deviceManager.getAudioDeviceSetup();
-            in  = setup.inputDeviceName;
-            out = setup.outputDeviceName;
         }
         StringArray missingOuts, missingIns;
         missingWantedDevices (&missingOuts, &missingIns);
         // While one device is missing, neither is open: that says nothing about the other one.
         // A device that is just being reopened, or stopped, is still the right one.
-        const bool usable = ! missingOuts.isEmpty() || ! missingIns.isEmpty() || deviceManager.getCurrentAudioDevice() != nullptr
-                            || recovering || deviceStoppedUnexpectedly;
+        auto* device = deviceManager.getCurrentAudioDevice();
+        const auto setup = deviceManager.getAudioDeviceSetup();
+        const bool others = device != nullptr && dynamic_cast<vsh::PlaceholderDevice*> (device) == nullptr
+                            && (setup.inputDeviceName != in || setup.outputDeviceName != out);  // the system switched
+        const bool usable = ! others && (! missingOuts.isEmpty() || ! missingIns.isEmpty() || device != nullptr
+                                         || recovering || deviceStoppedUnexpectedly);
         const bool inputRight = usable && in.isNotEmpty() && ! missingIns.contains (in)
-                                && ! microphoneDenied && routingRecorded.isEmpty();
+                                && ! microphoneDenied && ! inputMuted && routingRecorded.isEmpty();
         const bool outputRight = usable && out.isNotEmpty() && ! missingOuts.contains (out) && ! feedbackRisk;
 
         bool changed = false;
