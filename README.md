@@ -309,8 +309,8 @@ seconds.
 movement.
 
 **Status.** The line at the top left only speaks up when something needs doing: green means all
-good, yellow or red names the problem and what to do. Once both devices are set up
-right, **Input** and **Output** stay visible below it with the names of the devices.
+good, yellow or red names the problem and what to do. **Input** and **Output** are
+shown below it with the name of the device, each as soon as it is chosen, connected and set up right.
 
 **Without head tracking.** With **Head tracking** off, the app frees the port and sets the chosen
 yaw / pitch / roll parameters to 0° – also at every start and plugin load – and leaves the

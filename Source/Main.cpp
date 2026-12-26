@@ -1451,7 +1451,7 @@ public:
             l->setColour (Label::textColourId, ui::secondary);
             l->setJustificationType (Justification::topLeft);
         }
-        // The devices in use, once both are set up right (see updateDeviceLines).
+        // The input and the output, each once it is set up right (see updateDeviceLines).
         for (auto* l : { &inputLine, &outputLine })
         {
             sidebar.addChildComponent (l);
@@ -2369,15 +2369,14 @@ public:
         placeStatus (statusDot, statusLabel, detailLabel);
         if (secondStatusShown)
             placeStatus (statusDot2, statusLabel2, detailLabel2);
-        if (deviceLinesShown)
-        {
-            for (auto* l : { &inputLine, &outputLine })
+        for (auto* l : { &inputLine, &outputLine })
+            if (l->isVisible())
             {
                 l->setBounds (pad + 18, y, width - 2 * pad - 18, 20);
                 y += 22;
             }
+        if (inputLine.isVisible() || outputLine.isVisible())
             y += 10;
-        }
 
         const auto rule = [&] { rowSeparators.push_back ({ pad, y, width - 2 * pad, 1 }); y += 16; };
         const auto text = [&] (Rectangle<int> area, const String& t, bool header, bool note = false) { sidebarTexts.push_back ({ area, t, header, note }); };
@@ -4115,8 +4114,8 @@ private:
         }
     }
 
-    // "Input: ..." and "Output: ..." below the status, as plain information. Only while both are set up
-    // right: with a missing or wrong device, the status above says what to do, and nothing here contradicts it.
+    // "Input: ..." and "Output: ..." below the status, as plain information. Each only while its own
+    // device is set up right: what is missing or wrong is said by the status above, and nothing here contradicts it.
     void updateDeviceLines()
     {
         String in, out;
@@ -4131,28 +4130,28 @@ private:
             in  = setup.inputDeviceName;
             out = setup.outputDeviceName;
         }
+        StringArray missingOuts, missingIns;
+        missingWantedDevices (&missingOuts, &missingIns);
+        // While one device is missing, neither is open: that says nothing about the other one.
         // A device that is just being reopened, or stopped, is still the right one.
-        const bool open = deviceManager.getCurrentAudioDevice() != nullptr || recovering || deviceStoppedUnexpectedly;
-        const bool right = in.isNotEmpty() && out.isNotEmpty() && open
-                           && waitingForDevice.isEmpty() && missingWantedDevices().isEmpty()
-                           && ! microphoneDenied && ! feedbackRisk && ! inputMuted && routingRecorded.isEmpty();
-        if (right)
+        const bool usable = ! missingOuts.isEmpty() || ! missingIns.isEmpty() || deviceManager.getCurrentAudioDevice() != nullptr
+                            || recovering || deviceStoppedUnexpectedly;
+        const bool inputRight = usable && in.isNotEmpty() && ! missingIns.contains (in)
+                                && ! microphoneDenied && ! inputMuted && routingRecorded.isEmpty();
+        const bool outputRight = usable && out.isNotEmpty() && ! missingOuts.contains (out) && ! feedbackRisk;
+
+        bool changed = false;
+        const auto show = [&changed] (Label& label, bool right, const String& text)
         {
-            const auto show = [] (Label& label, const String& text)
-            {
-                label.setText (text, dontSendNotification);
-                label.setTooltip (text);    // long names are cut off
-            };
-            show (inputLine, "Input: " + in.replace (" [Loopback]", ""));
-            show (outputLine, "Output: " + out);
-        }
-        if (right != deviceLinesShown)
-        {
-            deviceLinesShown = right;
-            inputLine.setVisible (right);
-            outputLine.setVisible (right);
+            label.setText (text, dontSendNotification);
+            label.setTooltip (text);    // long names are cut off
+            changed = changed || label.isVisible() != right;
+            label.setVisible (right);
+        };
+        show (inputLine, inputRight, "Input: " + in.replace (" [Loopback]", ""));
+        show (outputLine, outputRight, "Output: " + out);
+        if (changed)
             resized();
-        }
     }
 
     String routingTitle() const   { return "No sound from " + routingRecorded; }
@@ -5126,7 +5125,6 @@ private:
     Dot statusDot, statusDot2;
     Label statusLabel, detailLabel, statusLabel2, detailLabel2;
     Label inputLine, outputLine;                       // see updateDeviceLines
-    bool deviceLinesShown = false;
     bool secondStatusShown = false;
     Label pluginLabel { {}, "Plugin" }, portLabel { {}, "OSC port" }, layoutLabel { {}, "Input" };
     ComboBox pluginBox, layoutBox;
