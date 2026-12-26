@@ -2,5 +2,5 @@
 
 - **Input and Output are shown in the main window**, below the status, each as soon as its device is
   set up right. The status still says what is missing or wrong, as before.
-- **Safe start** no longer shows the system's devices as if they were chosen, and says which device of
-  the save state is not connected.
+- **After a safe start** too: a missing device and a wrong input each get their own line with a yellow
+  dot, and the system's devices are no longer shown as if they were chosen.

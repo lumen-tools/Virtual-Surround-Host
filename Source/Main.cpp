@@ -1438,13 +1438,16 @@ public:
         sidebar.addChildComponent (statusDot2);
         sidebar.addChildComponent (statusLabel2);
         sidebar.addChildComponent (detailLabel2);
-        for (auto* l : { &statusLabel, &statusLabel2 })
+        sidebar.addChildComponent (waitingDot);
+        sidebar.addChildComponent (waitingLabel);
+        sidebar.addChildComponent (waitingDetail);
+        for (auto* l : { &statusLabel, &statusLabel2, &waitingLabel })
         {
             l->setFont (ui::font (15.0f, 2));
             l->setMinimumHorizontalScale (0.8f);
             l->setColour (Label::textColourId, ui::label);
         }
-        for (auto* l : { &detailLabel, &detailLabel2 })
+        for (auto* l : { &detailLabel, &detailLabel2, &waitingDetail })
         {
             l->setFont (ui::font (13.0f));
             l->setMinimumHorizontalScale (0.85f);
@@ -1455,8 +1458,8 @@ public:
         for (auto* l : { &inputLine, &outputLine })
         {
             sidebar.addChildComponent (l);
-            l->setFont (ui::font (14.0f));
-            l->setMinimumHorizontalScale (0.8f);
+            l->setFont (ui::font (15.0f, 2));      // like the status
+            l->setMinimumHorizontalScale (0.7f);
             l->setColour (Label::textColourId, ui::label);
         }
 
@@ -2340,6 +2343,8 @@ public:
         }
     }
 
+    String noDeviceText()   { return savedDevicesNotOpened() ? "Not opened (safe start)" : "No device chosen"; }
+
     // Lays out the sidebar: save state and status, then the signal path, then what is needed rarely.
     int layoutSidebar (int width)
     {
@@ -2367,13 +2372,15 @@ public:
             y += 60;
         };
         placeStatus (statusDot, statusLabel, detailLabel);
+        if (waitingShown)
+            placeStatus (waitingDot, waitingLabel, waitingDetail);
         if (secondStatusShown)
             placeStatus (statusDot2, statusLabel2, detailLabel2);
         for (auto* l : { &inputLine, &outputLine })
             if (l->isVisible())
             {
-                l->setBounds (pad + 18, y, width - 2 * pad - 18, 20);
-                y += 22;
+                l->setBounds (pad + 18, y, width - 2 * pad - 18, 22);
+                y += 26;
             }
         if (inputLine.isVisible() || outputLine.isVisible())
             y += 10;
@@ -2396,7 +2403,7 @@ public:
         {
             auto r = node ("Sound in", shownInput.isNotEmpty());
             audioButton.setBounds (r.removeFromRight (130));
-            text (line (20), shownInput.isNotEmpty() ? shownInput : String ("No device chosen"), false, true);
+            text (line (20), shownInput.isNotEmpty() ? shownInput : noDeviceText(), false, true);
             y += 8;
             layoutBox.setBounds (line (30));
             layoutBox.setSelectedId (3 - activeInputLayout(), dontSendNotification);
@@ -2420,7 +2427,7 @@ public:
         }
         {
             node ("Headphones", shownOutput.isNotEmpty());
-            text (line (20), shownOutput.isNotEmpty() ? shownOutput + (vsh::DirectAudioType::isStopped (shownOutput) ? " (STOPPED)" : "") : String ("No device chosen"), false, true);
+            text (line (20), shownOutput.isNotEmpty() ? shownOutput + (vsh::DirectAudioType::isStopped (shownOutput) ? " (STOPPED)" : "") : noDeviceText(), false, true);
             y += 6;
             auto r = line (rowH);
             autoEqButton.setBounds (r.removeFromRight (44));
@@ -3885,7 +3892,7 @@ private:
     {
         routingSystemOutput = {};
         routingRecorded = {};
-        auto xml = wantedDeviceXml();
+        auto xml = savedDevicesNotOpened() ? settings->getXmlValue ("audioDevice") : wantedDeviceXml();
         if (xml == nullptr || xml->getStringAttribute ("deviceType") != vsh::DirectAudioType::name)
             return;
         auto recorded = xml->getStringAttribute ("audioInputDeviceName");
@@ -3958,10 +3965,7 @@ private:
         if (safeMode && (plugin == nullptr || savedDevicesNotOpened()))
         {
             c = amber; status = "Safe start - the last start did not complete";
-            const auto missing = savedDevicesMissing();
-            detail = missing.isEmpty()
-                       ? "The saved audio device and plugin were not opened. Choose the save state again to load them - your settings are kept."
-                       : "Not connected: " + missing.joinIntoString (", ") + ". Choose the save state again to load it.";
+            detail = "The saved audio device and plugin were not opened. Choose the save state again to load them - your settings are kept.";
         }
         else if (recovering && restartAttempts >= 2 && now - lastCallbackTime > 4000)
         {
@@ -4098,6 +4102,28 @@ private:
         statusLabel.setText (status, dontSendNotification);
         detailLabel.setText (detail, dontSendNotification);
 
+        // So does a missing device, e.g. after a safe start.
+        const bool safeDevices = savedDevicesNotOpened();
+        const auto waitingFor = safeDevices ? savedDevicesMissing().joinIntoString (", ") : waitingForDevice;
+        const bool waiting = waitingFor.isNotEmpty() && (safeDevices || ! status.contains (waitingFor));
+        if (waiting)
+        {
+            waitingDot.colour = amber;
+            waitingDot.repaint();
+            waitingLabel.setText ("Waiting for: " + waitingFor, dontSendNotification);
+            waitingLabel.setTooltip (waitingFor);
+            waitingDetail.setText (safeDevices ? "Connect the device and choose the save state again."
+                                               : "Connect the device - it is opened automatically.", dontSendNotification);
+        }
+        if (waiting != waitingShown)
+        {
+            waitingShown = waiting;
+            waitingDot.setVisible (waiting);
+            waitingLabel.setVisible (waiting);
+            waitingDetail.setVisible (waiting);
+            resized();
+        }
+
         // The system output hint gets its own line (own dot) when another message is shown above.
         const bool second = routingRecorded.isNotEmpty() && status != routingTitle();
         if (second)
@@ -4118,9 +4144,9 @@ private:
     }
 
     // Safe start: the system's devices are open, not those of the save state (until others are chosen).
-    bool savedDevicesNotOpened() const
+    bool savedDevicesNotOpened()
     {
-        return safeMode && ! audioSettingsOpened && settings->containsKey ("audioDevice");
+        return safeMode && settings->containsKey ("audioDevice") && deviceManager.createStateXml() == nullptr;
     }
 
     // Safe start: the devices of the save state that are not there. (Whether an ASIO interface is
@@ -4129,7 +4155,7 @@ private:
     {
         StringArray missing;
         auto xml = settings->getXmlValue ("audioDevice");
-        if (xml == nullptr || audioSettingsOpened)
+        if (xml == nullptr)
             return missing;
         for (auto* type : deviceManager.getAvailableDeviceTypes())
             if (type->getTypeName() == xml->getStringAttribute ("deviceType"))
@@ -4146,8 +4172,30 @@ private:
     // device is set up right: what is missing or wrong is said by the status above, and nothing here contradicts it.
     void updateDeviceLines()
     {
-        // Only devices that were chosen (save state or Audio settings). After a safe start, and with standard
-        // settings, the system's devices are open: nobody chose them, so they are not shown as if they were right.
+        if (savedDevicesNotOpened())
+        {
+            // The devices of the save state, looked at without opening them.
+            auto xml = settings->getXmlValue ("audioDevice");
+            const auto in  = xml != nullptr ? xml->getStringAttribute ("audioInputDeviceName") : String();
+            const auto out = xml != nullptr ? xml->getStringAttribute ("audioOutputDeviceName") : String();
+            const auto connected = [&] (const String& name, bool isInput)
+            {
+                if (name.isNotEmpty())
+                    for (auto* type : deviceManager.getAvailableDeviceTypes())
+                        if (type->getTypeName() == xml->getStringAttribute ("deviceType"))
+                        {
+                            if (auto* direct = dynamic_cast<vsh::DirectAudioType*> (type))
+                                return direct->isConnected (name, isInput);
+                            return type->getDeviceNames (isInput).contains (name);
+                        }
+                return false;
+            };
+            showDeviceLines (in, connected (in, true) && ! microphoneDenied && routingRecorded.isEmpty(),
+                             out, connected (out, false) && ! sameLoopback (in, out));
+            return;
+        }
+
+        // Only devices that were chosen (save state or Audio settings). With standard settings, the system's devices are open: nobody chose them, so they are not shown as if they were right.
         String in, out;
         const bool chosen = audioSettingsOpened || (! safeMode && settings->containsKey ("audioDevice"));
         if (auto xml = wantedDeviceXml(); xml != nullptr && chosen)
@@ -4169,6 +4217,11 @@ private:
                                 && ! microphoneDenied && ! inputMuted && routingRecorded.isEmpty();
         const bool outputRight = usable && out.isNotEmpty() && ! missingOuts.contains (out) && ! feedbackRisk;
 
+        showDeviceLines (in, inputRight, out, outputRight);
+    }
+
+    void showDeviceLines (const String& in, bool inputRight, const String& out, bool outputRight)
+    {
         bool changed = false;
         const auto show = [&changed] (Label& label, bool right, const String& text)
         {
@@ -4335,7 +4388,8 @@ private:
         {
             setup.useDefaultInputChannels = false;
             setup.inputChannels.setRange (0, found, true);
-            deviceManager.setAudioDeviceSetup (setup, true);
+            // The system's devices of a safe start stay "not chosen".
+            deviceManager.setAudioDeviceSetup (setup, ! savedDevicesNotOpened());
         }
         applyLayout();
         resized();
@@ -5155,6 +5209,9 @@ private:
     Label statusLabel, detailLabel, statusLabel2, detailLabel2;
     Label inputLine, outputLine;                       // see updateDeviceLines
     bool secondStatusShown = false;
+    Dot waitingDot;                                    // a missing device, while the status above says something else
+    Label waitingLabel, waitingDetail;
+    bool waitingShown = false;
     Label pluginLabel { {}, "Plugin" }, portLabel { {}, "OSC port" }, layoutLabel { {}, "Input" };
     ComboBox pluginBox, layoutBox;
     TextButton channelsButton { "Channels..." };
