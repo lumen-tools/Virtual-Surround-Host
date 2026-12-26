@@ -358,8 +358,9 @@ sound settings.
 - The sound fades in softly after every start or device change.
 - If a loopback device is used as input **and** output (also inside FlexASIO's configuration),
   the output stays muted and a warning is shown.
-- If the last start did not complete, the next one starts without the audio device and plugin of
-  the default save state (*Safe start*) – choose them again; the save state itself is unchanged.
+- If the last two starts did not complete, the next one starts without the audio device and plugin of
+  the default save state (*Safe start*) – choose the save state again to load them. Changes made
+  meanwhile are only kept if you click **Save**; the app does not ask.
 
 ## HeSuVi presets (X-MCFX)
 

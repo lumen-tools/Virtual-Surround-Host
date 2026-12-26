@@ -148,7 +148,8 @@ public:
         }
         else
         {
-            g.setColour (over ? ui::accent.brighter (0.3f) : ui::accent);
+            const auto colour = b.getProperties().contains ("linkColour") ? Colour ((uint32) (int) b.getProperties()["linkColour"]) : ui::accent;
+            g.setColour (over ? colour.brighter (0.3f) : colour);
             g.drawText (b.getButtonText(), r, b.getProperties()["link"] == "right" ? Justification::centredRight : Justification::centredLeft);
         }
     }

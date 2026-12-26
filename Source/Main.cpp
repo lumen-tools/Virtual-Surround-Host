@@ -1412,11 +1412,13 @@ public:
                 settings->removeValue (key);
             }
 
-        // Startup crash guard: if the previous start never finished, start without opening the
-        // audio device and plugin of the save state. The flag is written to disk right away and
-        // cleared once the app has been running for a few seconds (and on a normal quit).
-        safeMode = appStart && cache.getBoolValue ("startupPending", false);
-        cache.setValue ("startupPending", true);
+        // Startup crash guard: if the last two starts never finished, start without opening the
+        // audio device and plugin of the save state. (One alone may just have been ended early.) The
+        // count is written to disk right away and cleared once the app has been running for a few
+        // seconds (and on a normal quit).
+        const int unfinishedStarts = cache.getIntValue ("startupPending", 0);
+        safeMode = appStart && unfinishedStarts >= 2;
+        cache.setValue ("startupPending", unfinishedStarts + 1);
         cache.saveIfNeeded();
         setSize (minWidth, barHeight + 360);
 
@@ -1791,7 +1793,7 @@ public:
         volumeTimer.stopTimer();
         clickTimer.stopTimer();
         pluginScan.reset(); // stops the scan (and ends a running scan process)
-        cache.setValue ("startupPending", false);
+        cache.setValue ("startupPending", 0);
         cache.saveIfNeeded();
         deviceManager.removeChangeListener (this);
         receiver.removeListener (this);
@@ -2005,10 +2007,13 @@ public:
         updateStateDisplay();
     }
 
+    // After a safe start, plugin and devices are missing on purpose: only "Save" itself saves that.
+    bool asksToSave()   { return ! safeMode && hasUnsavedChanges(); }
+
     // Asks what to do with unsaved changes, then calls next (unless the user cancels).
     void confirmUnsaved (const String& action, std::function<void()> next)
     {
-        if (! hasUnsavedChanges())
+        if (! asksToSave())
             return next();
         const auto name = stateName();
         const auto message = name.isNotEmpty() ? "The save state \"" + name + "\" has changes that are not saved."
@@ -3489,8 +3494,9 @@ private:
         inputMuted = m;
         engine.setInputMuted (m);
         audioButton.setButtonText (m ? "Audio settings (muted)" : "Audio settings...");
-        if (m) audioButton.setColour (TextButton::buttonColourId, Colour (0xff7a2a26));
-        else   audioButton.removeColour (TextButton::buttonColourId);
+        if (m) audioButton.getProperties().set ("linkColour", (int) red.getARGB());
+        else   audioButton.getProperties().remove ("linkColour");
+        audioButton.repaint();
         if (onInputMuteChanged)
             onInputMuteChanged();
     }
@@ -3812,7 +3818,7 @@ private:
         if (! startupCleared && now - startupTime > 8000)
         {
             startupCleared = true;
-            cache.setValue ("startupPending", false);
+            cache.setValue ("startupPending", 0);
             cache.saveIfNeeded();
         }
 
@@ -5540,7 +5546,7 @@ public:
             {
                 // Only a question about unsaved changes needs the window; otherwise quit at once.
                 auto* content = dynamic_cast<MainComponent*> (getContentComponent());
-                if (content != nullptr && content->hasUnsavedChanges())
+                if (content != nullptr && content->asksToSave())
                     showFromTray();
                 JUCEApplication::getInstance()->systemRequestedQuit();
             };
