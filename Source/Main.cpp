@@ -4137,7 +4137,7 @@ private:
         const bool usable = ! missingOuts.isEmpty() || ! missingIns.isEmpty() || deviceManager.getCurrentAudioDevice() != nullptr
                             || recovering || deviceStoppedUnexpectedly;
         const bool inputRight = usable && in.isNotEmpty() && ! missingIns.contains (in)
-                                && ! microphoneDenied && ! inputMuted && routingRecorded.isEmpty();
+                                && ! microphoneDenied && routingRecorded.isEmpty();
         const bool outputRight = usable && out.isNotEmpty() && ! missingOuts.contains (out) && ! feedbackRisk;
 
         bool changed = false;
